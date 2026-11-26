@@ -1,0 +1,10 @@
+{
+  "tool": "vitest",
+  "gate": null,
+  "additionalTools": [],
+  "e2eTool": null,
+  "testDir": "tests",
+  "filePattern": "*.test.ts",
+  "packageManager": "npm",
+  "runCommand": "npm test"
+}

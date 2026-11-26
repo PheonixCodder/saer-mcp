@@ -1,0 +1,34 @@
+{
+  "name": "saer-mcp",
+  "version": "0.1.0",
+  "description": "Local MCP server & CLI for Al Ramlah Travels driving the SAER.PK B2B Agent Portal (agent.saer.pk) over dedicated Chrome CDP",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "saer-mcp": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests",
+    "test": "vitest run",
+    "cdd:check": "node scripts/verify-cdd.mjs",
+    "start": "node dist/index.js",
+    "login": "node dist/login.js",
+    "discover": "node dist/discover.js",
+    "cli": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "playwright-core": "^1.63.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.20.0",
+    "@types/node": "^22.13.0",
+    "eslint": "^9.20.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.24.0",
+    "vitest": "^3.0.7"
+  }
+}

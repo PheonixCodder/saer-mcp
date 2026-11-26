@@ -1,0 +1,20 @@
+# `saer-mcp` — Master Verbatim Prompt & Task Ledger (`CONST-CDD-01`)
+
+> [!IMPORTANT]
+> Every user prompt across the lifetime of `saer-mcp` is permanently indexed here in sequential monotonic order (`P-001`, `P-002`, ...) and linked to its verbatim record, architectural decisions (`OD-*`), specs (`NNNN`), and completed tasks inside `docs/journal/sessions/`. Verified automatically on every run of `npm run cdd:check` (Gate 8).
+
+| Prompt ID | Timestamp (Local) | Session Record | Decisions / Specs | Tasks & Artifacts | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `P-001` | `2026-11-26T01:00:00-08:00` | [Session 01 #P-001](sessions/2026-11-26-session-01.md#p-001) | Reference setup | Created `services/` and cloned `GTAI-1/flow-mcp` | `done` |
+| `P-002` | `2026-11-26T01:05:00-08:00` | [Session 01 #P-002](sessions/2026-11-26-session-01.md#p-002) | Reference architecture audit | Deep analysis of `services/flow-mcp` CDP, single-owner lock, 45s timeout shield & playbook | `done` |
+| `P-003` | `2026-11-26T01:12:00-08:00` | [Session 01 #P-003](sessions/2026-11-26-session-01.md#p-003) | Initial MCP structure design | Proposed modular `src/site/*` + coordinator + passive XHR capture architecture | `done` |
+| `P-004` | `2026-11-26T01:40:03-08:00` | [Session 01 #P-004](sessions/2026-11-26-session-01.md#p-004) | `OD-01`–`OD-06`, `/plan`, `/grill-me` | Deep audit of `al-ramlah-travels`, `upsky-mcp`, and all 7 SAER.PK walkthrough videos + 6-question `/grill-me` + `implementation_plan.md` | `done` |
+| `P-005` | `2026-11-26T02:35:05-08:00` | [Session 01 #P-005](sessions/2026-11-26-session-01.md#p-005) | Plan Approval -> `Spec 0001`, `Spec 0002` | Bootstrapped Foundation 1–2 (`8/8` CDD gates, `4/4` tests), session guard & discovery CLI, and opened Chrome (`:9335`) for manual 2FA login | `done` |
+| `P-006` | `2026-11-26T02:56:59-08:00` | [Session 01 #P-006](sessions/2026-11-26-session-01.md#p-006) | `OD-01`–`OD-05`, `Specs 0002`–`0006` | Empirical live SAER.PK DOM/XHR discovery (`8` JSON APIs + HTML snapshots) | `done` |
+| `P-007` | `2026-11-26T04:16:18-08:00` | [Session 01 #P-007](sessions/2026-11-26-session-01.md#p-007) | `Specs 0002`–`0006` | Delivered Slices 2–5 (11 MCP tools, CLI, formatters, Vitest suite, `8/8` CDD gates & `walkthrough.md`) | `done` |
+| `P-008` | `2026-11-26T04:37:45-08:00` | [Session 01 #P-008](sessions/2026-11-26-session-01.md#p-008) | Gap Audit (`512` rows/flight) | Audited real-world `LHE-JED-LHE` `<=500/600/800m` `double/sharing <= 300k` query against 512-row board screenshot | `done` |
+| `P-009` | `2026-11-26T04:39:49-08:00` | [Session 01 #P-009](sessions/2026-11-26-session-01.md#p-009) | `/scope` Slice 6 + `Spec 0007` | Delivered deep 512-row expansion, progressive distance bands, multi-room budget parity, exact route patterns, flight grouping, live price verify (`saer_package_verify_price`), selective export & Vitest certification | `done` |
+| `P-010` | `2026-11-26T04:58:33-08:00` | [Session 01 #P-010](sessions/2026-11-26-session-01.md#p-010) | Exhaustive Pre-Production Red-Team Audit | Live empirical audit of `/api/flights/agency`, full 512-row flight expansion, and exhaustive production query gap report | `done` |
+| `P-011` | `2026-11-26T05:02:35-08:00` | [Session 01 #P-011](sessions/2026-11-26-session-01.md#p-011) | `/scope` Slice 7 + `Spec 0008` | Delivered all 10 pre-production red-team fixes (CDP 0-tab fix, deep-row lookup, directional baggage, road/airline aliases, star/weekday/40-Salah filters & Vitest certification) | `done` |
+| `P-012` | `2026-11-26T07:05:30-08:00` | [Session 01 #P-012](sessions/2026-11-26-session-01.md#p-012) | Final Pre-Production Readiness Audit | Reviewed CLI, session recovery, hotel catalog discovery, multi-package quoting, export flight targeting & operational DX | `done` |
+| `P-013` | `2026-11-26T07:10:04-08:00` | [Session 01 #P-013](sessions/2026-11-26-session-01.md#p-013) | `/scope` Slice 8 + `Spec 0009` | Delivered API-backed status, 13th MCP tool `saer_inventory_summary`, multi-option WhatsApp quotes, CLI parity, updated playbook & initial Git baseline commit | `done` |

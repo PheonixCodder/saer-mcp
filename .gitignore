@@ -1,0 +1,23 @@
+# Dependencies & Build Output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Local Reference Clones & Walkthrough Videos
+services/
+how-to-use/
+
+# Secrets, Local Vaults & Scratch Captures (CONST-SEC-02)
+.env
+.env.*
+!.env.example
+.scratch/
+tests/fixtures/saer/raw/
+saer-mcp-out/
+*.har
+*.cookies.json
+
+# OS & Editor
+.DS_Store
+Thumbs.db
