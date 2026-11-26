@@ -21,9 +21,9 @@
 
 ### 3. 2FA-Safe Session Guard, Markup/Ledger Reader & Live SAER.PK Discovery
 - **Scope**: Dedicated Chrome manual 2FA login (`npm run login`), `"Verifying session"`-aware `ensureAuthenticated()`, read-only `LEDGER` balance & `Profile > Markup` reader, allowlisted `src/site/api.ts`, centralized `selectors.ts`, and passive XHR/DOM discovery (`npm run discover`).
-- **Authoritative Code Paths**: [`../src/login.ts`](../src/login.ts) · [`../src/discover.ts`](../src/discover.ts) · [`../src/site/api.ts`](../src/site/api.ts) · [`../src/site/selectors.ts`](../src/site/selectors.ts) · [`../src/site/session.ts`](../src/site/session.ts)
-- **Verification Suites**: [`../tests/security/logger-and-readonly.test.ts`](../tests/security/logger-and-readonly.test.ts)
-- **Governing Specs & Invariants**: [`0002`](specs/0002-session-and-portal-discovery/index.md) · `CONST-SEC-01`, `CONST-SEC-02`, `CONST-SEC-05` · `OD-01`, `OD-02`
+- **Authoritative Code Paths**: [`../src/auth-vault.ts`](../src/auth-vault.ts) · [`../src/login.ts`](../src/login.ts) · [`../src/discover.ts`](../src/discover.ts) · [`../src/site/api.ts`](../src/site/api.ts) · [`../src/site/selectors.ts`](../src/site/selectors.ts) · [`../src/site/session.ts`](../src/site/session.ts)
+- **Verification Suites**: [`../tests/security/logger-and-readonly.test.ts`](../tests/security/logger-and-readonly.test.ts) · [`../tests/security/auth-vault.test.ts`](../tests/security/auth-vault.test.ts)
+- **Governing Specs & Invariants**: [`0002`](specs/0002-session-and-portal-discovery/index.md) · [`0010`](specs/0010-hybrid-env-autologin-and-batch-expansion/index.md) · `CONST-SEC-01`, `CONST-SEC-02`, `CONST-SEC-05` · `OD-01`, `OD-02`
 
 ### 4. Umrah Packages (`All flights` & `Without flight`), Group Tickets & DIY Land-Cost Evaluator
 - **Scope**: `180s`-TTL cached extraction for `/api/public-packages/flight-board` (+ `?flight=<id>` full hotel matrix expansion), `/api/public-packages/search` (`Without flight` Land Packages), and `/api/flights/agency` (Group Air Tickets), portal markup stripping (`CONST-DOM-01`), Haramain family + Ziyarat math (`CONST-DOM-02`), directional sectors, near-miss diagnostics, and `saer_package_vs_ticket`.

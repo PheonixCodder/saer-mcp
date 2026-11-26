@@ -5,7 +5,7 @@
 - **Root (`c:\dev\saer-mcp`)**: Primary TypeScript ESM repository root (`src/`, `tests/`, `scripts/`, `docs/`, `.agents/skills/`).
 - **`services/` & `how-to-use/`**: Gitignored local reference clones (`services/flow-mcp/`) and SAER.PK walkthrough videos (`how-to-use/`).
 - **`.agents/` & `.mcp.json`**: Workspace skill mount ([.agents/skills.json](.agents/skills.json) -> `.agents/skills/` with 11 skills) and multi-harness MCP configs (`.mcp.json`, `.gemini/settings.json`, `.agents/plugins/saer-workspace/`).
-- **`~/.saer-mcp/` (Outside Git)**: Isolated Chrome user profile (`chrome-profile/`), per-run owner coordinator token (`token`, `0600`), and native export downloads (`exports/`).
+- **`~/.saer-mcp/` (Outside Git)**: Isolated Chrome user profile (`chrome-profile/`), optional local auto-login credentials (`.env` with `SAER_EMAIL` / `SAER_PASSWORD`), per-run owner coordinator token (`token`, `0600`), and native export downloads (`exports/`).
 
 ## Stack
 
@@ -75,4 +75,4 @@ npm start             # Start saer-mcp stdio server (MCP tools + saer://playbook
 - **SDD & CDD Workflow (`jsmastery-pro/skills`)**: [scope](.agents/skills/scope/), [architect](.agents/skills/architect/), [audit](.agents/skills/audit/), [develop](.agents/skills/develop/), [check](.agents/skills/check/), [test](.agents/skills/test/), [debug](.agents/skills/debug/), [document](.agents/skills/document/), [sync](.agents/skills/sync/)
 - **SAER.PK Domain & Governance**: [saer-portal-dom](.agents/skills/saer-portal-dom/), [prompt-ledger](.agents/skills/prompt-ledger/)
 
-_Synchronized through Slice 8 (`Spec 0009`, Session 01)._
+_Synchronized through Slice 9 (`Spec 0010`, Session 01)._

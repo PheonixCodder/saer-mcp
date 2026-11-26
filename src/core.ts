@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasAutoLoginCredentials } from "./auth-vault.js";
 import { CDP_PORT, isCdpUp } from "./chrome.js";
 import { evaluatePackageVsTicket, type PackageVsTicketAnalysis } from "./domain/land-cost.js";
 import {
@@ -258,6 +259,7 @@ export interface StatusResult {
   coordinatorPort: number;
   cdpPort: number;
   cdpReachable: boolean;
+  autoLoginConfigured: boolean;
   checkedAtPkt: string;
   session: SessionStatus | null;
   hint: string;
@@ -385,13 +387,19 @@ export class LocalCore implements Core {
       session = await checkSaerSession();
     }
 
-    let hint =
-      "Dedicated Chrome (:9335) is not running. Run `npm run login` to launch Chrome and sign into https://agent.saer.pk/ (with 2FA).";
+    const autoLoginConfigured = hasAutoLoginCredentials();
+    let hint = autoLoginConfigured
+      ? "Dedicated Chrome (:9335) is not running yet. Calling any search tool will launch Chrome and auto-login via ~/.saer-mcp/.env."
+      : "Dedicated Chrome (:9335) is not running. Run `npm run login` (or configure ~/.saer-mcp/.env) to sign into https://agent.saer.pk/.";
     if (cdpReachable && session?.signedIn) {
       hint = `Connected to agent.saer.pk as ${session.agencyName ?? "authenticated agency"}. Ready for read-only search.`;
-    } else if (cdpReachable && session && !session.signedIn) {
+    } else if (cdpReachable && session?.requires2fa) {
       hint =
-        "Chrome is running, but SAER.PK session is not active. Complete manual login + 2FA in the dedicated Chrome window (`npm run login`).";
+        "Chrome reached SAER.PK 2FA verification. Enter your Google Authenticator code in the dedicated Chrome window.";
+    } else if (cdpReachable && session && !session.signedIn) {
+      hint = autoLoginConfigured
+        ? "Chrome is running, but auto-login did not complete. Check credentials in ~/.saer-mcp/.env or sign in manually via `npm run login`."
+        : "Chrome is running, but SAER.PK session is not active. Complete manual login via `npm run login` or add SAER_EMAIL & SAER_PASSWORD to ~/.saer-mcp/.env.";
     }
 
     return {
@@ -401,6 +409,7 @@ export class LocalCore implements Core {
       coordinatorPort: this.coordinatorPort,
       cdpPort: CDP_PORT,
       cdpReachable,
+      autoLoginConfigured,
       checkedAtPkt: formatPktTimestamp(),
       session,
       hint,

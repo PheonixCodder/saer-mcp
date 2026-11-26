@@ -19,6 +19,7 @@ A local TypeScript MCP server and CLI for Al Ramlah Travels that drives the SAER
 | 8 | Deep 512-row expansion, progressive Haram distance bands, multi-room budget parity, exact sector routing, flight grouping & live price verification | Slice 6 | done |
 | 9 | Production hardening, deep-row lookup parity, directional baggage, road/airline aliases & hotel star filters | Slice 7 | done |
 | 10 | Operational polish: API-backed status, inventory catalog tool, multi-option quotes, CLI parity & baseline commit | Slice 8 | done |
+| 11 | Hybrid `~/.saer-mcp/.env` auto-login vault & in-browser batch flight expansion | Slice 9 | done |
 
 ## Foundations
 
@@ -89,3 +90,10 @@ spec [0008](docs/specs/0008-production-hardening-and-query-perfection/index.md) 
 Wire `saer_status` directly to SAER.PK's read-only `/api/finance/reports/agency-balance` and `/api/agencies/me/markup` endpoints for exact balance/markup reporting, add 13th MCP tool `saer_inventory_summary` (1-call catalog of live departure dates, airlines, gateways, roads, and all 72 hotels), add multi-option `itemIds[]` support to `saer_format_quote` (`CONST-SEC-03`), add `land` subcommand + Slice 6–7 flags to `src/cli.ts`, update `SAER_PLAYBOOK`, and create the clean initial Git commit.
 **Done when:** all 13 MCP tools + CLI pass Vitest, `8/8` `cdd:check`, `typecheck`, `lint`, `build`, and the repository has a clean initial commit.
 spec [0009](docs/specs/0009-operational-polish-and-inventory-catalog/index.md) · code in `src/site/session.ts`, `src/formatters/whatsapp-quote.ts`, `src/playbook.ts`, `src/cli.ts`, `src/core.ts`, `src/index.ts`
+
+## Slice 9: Hybrid `~/.saer-mcp/.env` auto-login vault & in-browser batch flight expansion
+
+### 11. Hybrid `~/.saer-mcp/.env` auto-login vault & in-browser batch flight expansion · done
+
+Add `src/auth-vault.ts` reading optional `SAER_EMAIL` and `SAER_PASSWORD` from `~/.saer-mcp/.env` (strictly outside Git per `CONST-SEC-02`) for single-attempt auto-login on session expiry/PC reboot (aborting on CAPTCHA/2FA/errors), plus `saerApiJsonBatch()` in-browser parallel batch expansion cutting 53-flight 512-row scans (`27,136` packages) to ~8 seconds.
+spec [0010](docs/specs/0010-hybrid-env-autologin-and-batch-expansion/index.md) · code in `src/auth-vault.ts`, `src/site/session.ts`, `src/site/api.ts`, `src/site/packages.ts`

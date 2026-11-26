@@ -13,7 +13,7 @@ import type {
   RawPackageCandidate,
 } from "../domain/ranking.js";
 import { formatPktTimestamp } from "../platform.js";
-import { saerApiJson } from "./api.js";
+import { saerApiJson, saerApiJsonBatch } from "./api.js";
 
 const FlightBoardHotelMetaSchema = z.object({
   name: z.string(),
@@ -416,20 +416,40 @@ export async function fetchDeepExpandedCandidates(
 
   const toExpand = matchingFlights.slice(0, maxFlights);
   const allExpanded: RawPackageCandidate[] = [];
+  const now = Date.now();
+  const uncachedFlights: typeof toExpand = [];
 
-  // Bounded concurrency of 4
-  for (let i = 0; i < toExpand.length; i += 4) {
-    const batch = toExpand.slice(i, i + 4);
-    const results = await Promise.all(
-      batch.map((fl) =>
-        fetchFullRowsForFlight(fl.flight_id, { refresh: options?.refresh })
-          .then((r) => r.candidates)
-          .catch(() => []),
-      ),
-    );
-    for (const rows of results) {
-      allExpanded.push(...rows);
+  for (const fl of toExpand) {
+    const cached = perFlightCache.get(fl.flight_id);
+    if (!options?.refresh && cached && now - cached.fetchedAtMs < CACHE_TTL_MS) {
+      allExpanded.push(...cached.candidates);
+    } else {
+      uncachedFlights.push(fl);
     }
+  }
+
+  if (uncachedFlights.length > 0) {
+    const paths = uncachedFlights.map(
+      (fl) => `/api/public-packages/flight-board?flight=${encodeURIComponent(fl.flight_id)}`,
+    );
+    const batchResults = await saerApiJsonBatch<{
+      flight?: unknown;
+      hotels?: Record<string, unknown>;
+    }>(paths, 6);
+
+    batchResults.forEach((raw, idx) => {
+      const fl = uncachedFlights[idx];
+      if (!fl || !raw?.flight) return;
+      const parsed = FlightBoardResponseSchema.parse({
+        flights: [raw.flight],
+        hotels: raw.hotels ?? summary.board.hotels,
+      });
+      const rows = buildCandidatesFromBoard(parsed);
+      if (rows.length > 0) {
+        perFlightCache.set(fl.flight_id, { fetchedAtMs: now, candidates: rows });
+        allExpanded.push(...rows);
+      }
+    });
   }
 
   return {

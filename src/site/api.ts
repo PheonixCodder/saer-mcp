@@ -38,7 +38,7 @@ export async function saerApiJson<T>(
 
   return withBrowserPageLock(async () => {
     const page = await getSaerPage(SAER_UMRAH_URL);
-    const session = await inspectSessionOnPage(page);
+    const session = await inspectSessionOnPage(page, { allowAutoLogin: true });
     if (!session.signedIn) {
       throw new Error(
         "SAER.PK session is not signed in. Run `npm run login` and complete manual 2FA sign-in in Chrome (:9335).",
@@ -108,5 +108,76 @@ export async function saerApiJson<T>(
     }
 
     return JSON.parse(result.text) as T;
+  });
+}
+
+/**
+ * Fetches multiple read-only SAER.PK API paths in a single browser lock + single session check
+ * with bounded in-browser concurrency (6 at a time), cutting 40-flight 512-row expansion from minutes to ~3s.
+ */
+export async function saerApiJsonBatch<T>(
+  apiPaths: string[],
+  concurrency: number = 6,
+): Promise<(T | null)[]> {
+  for (const p of apiPaths) {
+    assertReadOnlyApiPath(p);
+  }
+  if (apiPaths.length === 0) return [];
+
+  return withBrowserPageLock(async () => {
+    const page = await getSaerPage(SAER_UMRAH_URL);
+    const session = await inspectSessionOnPage(page, { allowAutoLogin: true });
+    if (!session.signedIn) {
+      throw new Error(
+        "SAER.PK session is not signed in. Run `npm run login` and complete manual 2FA sign-in in Chrome (:9335).",
+      );
+    }
+
+    const rawResults = await page.evaluate(
+      async ({
+        baseUrl,
+        paths,
+        batchSize,
+      }: {
+        baseUrl: string;
+        paths: string[];
+        batchSize: number;
+      }) => {
+        const token = localStorage.getItem("access_token") ?? "";
+        const headers: Record<string, string> = token
+          ? { Authorization: `Bearer ${token}` }
+          : {};
+        const out: (string | null)[] = new Array(paths.length).fill(null);
+
+        for (let i = 0; i < paths.length; i += batchSize) {
+          const slice = paths.slice(i, i + batchSize);
+          const chunk = await Promise.all(
+            slice.map(async (p) => {
+              try {
+                const res = await fetch(`${baseUrl}${p}`, { headers });
+                if (!res.ok) return null;
+                return await res.text();
+              } catch {
+                return null;
+              }
+            }),
+          );
+          for (let j = 0; j < chunk.length; j++) {
+            out[i + j] = chunk[j] ?? null;
+          }
+        }
+        return out;
+      },
+      { baseUrl: SAER_API_BASE, paths: apiPaths, batchSize: Math.max(1, concurrency) },
+    );
+
+    return rawResults.map((text) => {
+      if (!text) return null;
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        return null;
+      }
+    });
   });
 }

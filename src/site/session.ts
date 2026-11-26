@@ -1,7 +1,12 @@
 import type { Page } from "playwright-core";
 import { z } from "zod";
 import {
+  hasAutoLoginCredentials,
+  loadAutoLoginCredentials,
+} from "../auth-vault.js";
+import {
   getSaerPage,
+  SAER_LOGIN_URL,
   SAER_UMRAH_URL,
   withBrowserPageLock,
 } from "../chrome.js";
@@ -20,6 +25,9 @@ export type PortalMarkup = z.infer<typeof PortalMarkupSchema>;
 export const SessionStatusSchema = z.object({
   signedIn: z.boolean(),
   requiresLogin: z.boolean(),
+  requires2fa: z.boolean().optional().default(false),
+  autoLoginConfigured: z.boolean().optional().default(false),
+  autoLoginAttempted: z.boolean().optional().default(false),
   verifyingSessionTimedOut: z.boolean(),
   currentUrl: z.string(),
   agencyName: z.string().nullable(),
@@ -56,28 +64,124 @@ function parsePkrAmount(text: string): number | null {
   return Number.isFinite(num) ? num : null;
 }
 
-export async function inspectSessionOnPage(page: Page): Promise<SessionStatus> {
-  const settled = await waitForSessionVerification(page, 12_000);
-  const currentUrl = page.url();
+/**
+ * Single-attempt auto-login using external ~/.saer-mcp/.env credentials (CONST-SEC-02).
+ * Immediately aborts with 0 retries if CAPTCHA, 2FA, or invalid-credential error appears.
+ */
+async function attemptSingleAutoLogin(page: Page): Promise<{
+  attempted: boolean;
+  requires2fa: boolean;
+}> {
+  const creds = loadAutoLoginCredentials();
+  if (!creds) return { attempted: false, requires2fa: false };
 
-  let hasShell = false;
-  for (const sel of SAER_SELECTORS.authenticatedShellIndicators) {
-    const count = await page.locator(sel).count().catch(() => 0);
-    if (count > 0) {
-      hasShell = true;
-      break;
+  if (!/agent\.saer\.pk/i.test(page.url())) {
+    await page
+      .goto(SAER_LOGIN_URL, { waitUntil: "domcontentloaded", timeout: 25_000 })
+      .catch(() => undefined);
+  }
+  await waitForSessionVerification(page, 8_000);
+
+  // Abort immediately if CAPTCHA or 2FA prompt is already visible
+  const bodyText = await page
+    .evaluate(() => document.body?.innerText ?? "")
+    .catch(() => "");
+  if (/captcha|verify you are human|turnstile|recaptcha/i.test(bodyText)) {
+    logger.warn("Auto-login aborted: CAPTCHA detected on agent.saer.pk");
+    return { attempted: true, requires2fa: false };
+  }
+  if (/google authenticator|two-step|verification code|authenticator code/i.test(bodyText)) {
+    logger.info("Auto-login paused: 2FA verification screen detected");
+    return { attempted: true, requires2fa: true };
+  }
+
+  const emailInput = page
+    .locator('input[type="email"], input[name="email"], input[placeholder*="email" i]')
+    .first();
+  const passInput = page.locator('input[type="password"]').first();
+  const submitBtn = page
+    .locator('button[type="submit"], button:has-text("Sign in"), button:has-text("Login")')
+    .first();
+
+  if (
+    (await emailInput.count()) === 0 ||
+    (await passInput.count()) === 0 ||
+    (await submitBtn.count()) === 0
+  ) {
+    return { attempted: false, requires2fa: false };
+  }
+
+  logger.info("Attempting single-shot SAER.PK auto-login from ~/.saer-mcp/.env");
+  await emailInput.fill(creds.email);
+  await passInput.fill(creds.password);
+  await submitBtn.click();
+
+  // Wait up to 12s for authenticated shell or 2FA/error screen
+  const deadline = Date.now() + 12_000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(400);
+    for (const sel of SAER_SELECTORS.authenticatedShellIndicators) {
+      if ((await page.locator(sel).count().catch(() => 0)) > 0) {
+        logger.info("SAER.PK single-shot auto-login succeeded");
+        return { attempted: true, requires2fa: false };
+      }
+    }
+    const postText = await page
+      .evaluate(() => document.body?.innerText ?? "")
+      .catch(() => "");
+    if (/google authenticator|two-step|verification code|authenticator code/i.test(postText)) {
+      logger.info("SAER.PK auto-login reached 2FA screen; waiting for manual code");
+      return { attempted: true, requires2fa: true };
+    }
+    if (/invalid|incorrect|wrong password|failed|too many/i.test(postText)) {
+      logger.warn("SAER.PK auto-login aborted due to portal login error");
+      return { attempted: true, requires2fa: false };
     }
   }
 
-  let hasLoginForm = false;
-  if (!hasShell) {
-    for (const sel of SAER_SELECTORS.loginFormIndicators) {
+  return { attempted: true, requires2fa: false };
+}
+
+export async function inspectSessionOnPage(
+  page: Page,
+  options?: { allowAutoLogin?: boolean },
+): Promise<SessionStatus> {
+  const autoLoginConfigured = hasAutoLoginCredentials();
+  const settled = await waitForSessionVerification(page, 12_000);
+  let currentUrl = page.url();
+
+  const detectSignedIn = async (): Promise<{ hasShell: boolean; hasLoginForm: boolean }> => {
+    let hasShell = false;
+    for (const sel of SAER_SELECTORS.authenticatedShellIndicators) {
       const count = await page.locator(sel).count().catch(() => 0);
       if (count > 0) {
-        hasLoginForm = true;
+        hasShell = true;
         break;
       }
     }
+    let hasLoginForm = false;
+    if (!hasShell) {
+      for (const sel of SAER_SELECTORS.loginFormIndicators) {
+        const count = await page.locator(sel).count().catch(() => 0);
+        if (count > 0) {
+          hasLoginForm = true;
+          break;
+        }
+      }
+    }
+    return { hasShell, hasLoginForm };
+  };
+
+  let { hasShell, hasLoginForm } = await detectSignedIn();
+  let autoLoginAttempted = false;
+  let requires2fa = false;
+
+  if ((!hasShell || hasLoginForm) && options?.allowAutoLogin && autoLoginConfigured) {
+    const attempt = await attemptSingleAutoLogin(page);
+    autoLoginAttempted = attempt.attempted;
+    requires2fa = attempt.requires2fa;
+    currentUrl = page.url();
+    ({ hasShell, hasLoginForm } = await detectSignedIn());
   }
 
   const signedIn = hasShell && !hasLoginForm;
@@ -85,6 +189,9 @@ export async function inspectSessionOnPage(page: Page): Promise<SessionStatus> {
     return SessionStatusSchema.parse({
       signedIn: false,
       requiresLogin: true,
+      requires2fa,
+      autoLoginConfigured,
+      autoLoginAttempted,
       verifyingSessionTimedOut: !settled,
       currentUrl,
       agencyName: null,
@@ -145,6 +252,9 @@ export async function inspectSessionOnPage(page: Page): Promise<SessionStatus> {
     return SessionStatusSchema.parse({
       signedIn: true,
       requiresLogin: false,
+      requires2fa: false,
+      autoLoginConfigured,
+      autoLoginAttempted,
       verifyingSessionTimedOut: !settled,
       currentUrl,
       agencyName,
@@ -177,6 +287,9 @@ export async function inspectSessionOnPage(page: Page): Promise<SessionStatus> {
   return SessionStatusSchema.parse({
     signedIn: true,
     requiresLogin: false,
+    requires2fa: false,
+    autoLoginConfigured,
+    autoLoginAttempted,
     verifyingSessionTimedOut: !settled,
     currentUrl,
     agencyName,
@@ -194,11 +307,12 @@ export async function checkSaerSession(): Promise<SessionStatus> {
   return withBrowserPageLock(async () => {
     const page = await getSaerPage(SAER_UMRAH_URL);
     try {
-      const status = await inspectSessionOnPage(page);
+      const status = await inspectSessionOnPage(page, { allowAutoLogin: true });
       logger.info("SAER.PK session checked", {
         signedIn: status.signedIn,
         currentUrl: status.currentUrl,
         hasLedger: status.ledgerBalancePkr !== null,
+        autoLoginConfigured: status.autoLoginConfigured,
       });
       return status;
     } catch (err: unknown) {
@@ -208,6 +322,9 @@ export async function checkSaerSession(): Promise<SessionStatus> {
       return SessionStatusSchema.parse({
         signedIn: false,
         requiresLogin: true,
+        requires2fa: false,
+        autoLoginConfigured: hasAutoLoginCredentials(),
+        autoLoginAttempted: false,
         verifyingSessionTimedOut: false,
         currentUrl: page.url(),
         agencyName: null,

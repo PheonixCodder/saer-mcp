@@ -25,6 +25,7 @@ function makeFakeCore(): Core {
         coordinatorPort: 8789,
         cdpPort: 9335,
         cdpReachable: false,
+        autoLoginConfigured: false,
         checkedAtPkt: "2026-11-26 15:00:00 PKT",
         session: null,
         hint: "ok",
