@@ -20,6 +20,7 @@ A local TypeScript MCP server and CLI for Al Ramlah Travels that drives the SAER
 | 9 | Production hardening, deep-row lookup parity, directional baggage, road/airline aliases & hotel star filters | Slice 7 | done |
 | 10 | Operational polish: API-backed status, inventory catalog tool, multi-option quotes, CLI parity & baseline commit | Slice 8 | done |
 | 11 | Hybrid `~/.saer-mcp/.env` auto-login vault & in-browser batch flight expansion | Slice 9 | done |
+| 12 | Al Ramlah Vendor Sync v2 (`packages[]` + `tickets[]`) & authenticated push (`saer_push_alramlah`) | Slice 10 | done |
 
 ## Foundations
 
@@ -97,3 +98,11 @@ spec [0009](docs/specs/0009-operational-polish-and-inventory-catalog/index.md) �
 
 Add `src/auth-vault.ts` reading optional `SAER_EMAIL` and `SAER_PASSWORD` from `~/.saer-mcp/.env` (strictly outside Git per `CONST-SEC-02`) for single-attempt auto-login on session expiry/PC reboot (aborting on CAPTCHA/2FA/errors), plus `saerApiJsonBatch()` in-browser parallel batch expansion cutting 53-flight 512-row scans (`27,136` packages) to ~8 seconds.
 spec [0010](docs/specs/0010-hybrid-env-autologin-and-batch-expansion/index.md) · code in `src/auth-vault.ts`, `src/site/session.ts`, `src/site/api.ts`, `src/site/packages.ts`
+
+## Slice 10: Al Ramlah Vendor Sync v2 (`packages[]` + `tickets[]`) & authenticated push (`saer_push_alramlah`)
+
+### 12. Al Ramlah Vendor Sync v2 (`packages[]` + `tickets[]`) & authenticated push (`saer_push_alramlah`) · done
+
+Upgrade `saer_export_alramlah` to Zod-validated batch `al-ramlah-vendor-sync/v2` (`packages[]` across `all_flights` 512-row matrices & `without_flight` land packages with `flightGroupKey` grouping, plus `tickets[]` from `/api/flights/agency`, with normalized `trueNetPkr` and `<= 0` `"On Request"` `null` integrity), add `saer_push_alramlah` + `loadAlRamlahSyncConfig()` + URL allowlist (`CONST-SEC-01`), scrub `ALRAMLAH_SYNC_TOKEN` / `Bearer` headers in `src/logger.ts`, and ratify `OD-07`.
+**Done when:** `buildAlRamlahVendorSyncV2`, `pushAlRamlahVendorSync`, `saer_export_alramlah` (v2), and `saer_push_alramlah` pass Vitest, `typecheck`, `lint`, `build`, and `8/8` `npm run cdd:check`.
+spec [0011](docs/specs/0011-alramlah-vendor-sync-v2/index.md) · code in `src/formatters/alramlah-studio.ts`, `src/auth-vault.ts`, `src/logger.ts`, `src/core.ts`, `src/remote.ts`, `src/index.ts`

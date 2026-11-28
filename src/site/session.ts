@@ -38,7 +38,7 @@ export const SessionStatusSchema = z.object({
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
 /**
- * Waits for SAER.PK's transient "Verifying session" splash/banner to finish resolving.
+ * Waits for SAER.PK's React SPA to hydrate and its transient "Verifying session" banner to settle.
  */
 export async function waitForSessionVerification(
   page: Page,
@@ -47,9 +47,9 @@ export async function waitForSessionVerification(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const bodyText = await page
-      .evaluate(() => document.body?.innerText?.slice(0, 600) ?? "")
+      .evaluate(() => (document.body?.innerText ?? "").trim().slice(0, 600))
       .catch(() => "");
-    if (!SAER_SELECTORS.verifyingSessionText.test(bodyText)) {
+    if (bodyText.length > 0 && !SAER_SELECTORS.verifyingSessionText.test(bodyText)) {
       return true;
     }
     await page.waitForTimeout(350);
@@ -96,12 +96,16 @@ async function attemptSingleAutoLogin(page: Page): Promise<{
   }
 
   const emailInput = page
-    .locator('input[type="email"], input[name="email"], input[placeholder*="email" i]')
+    .locator(
+      'input[type="email"], input[name="email"], input[placeholder*="agency.com" i], input[placeholder*="email" i], input[type="text"]',
+    )
     .first();
   const passInput = page.locator('input[type="password"]').first();
   const submitBtn = page
     .locator('button[type="submit"], button:has-text("Sign in"), button:has-text("Login")')
     .first();
+
+  await passInput.waitFor({ state: "visible", timeout: 8_000 }).catch(() => undefined);
 
   if (
     (await emailInput.count()) === 0 ||
@@ -116,12 +120,20 @@ async function attemptSingleAutoLogin(page: Page): Promise<{
   await passInput.fill(creds.password);
   await submitBtn.click();
 
-  // Wait up to 12s for authenticated shell or 2FA/error screen
-  const deadline = Date.now() + 12_000;
+  // Wait up to 15s for authenticated token/shell or 2FA/error screen
+  const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     await page.waitForTimeout(400);
+    const hasToken = await page
+      .evaluate(() => Boolean(localStorage.getItem("access_token")))
+      .catch(() => false);
+    const passStillVisible = (await passInput.count().catch(() => 0)) > 0;
+    if (hasToken && !passStillVisible) {
+      logger.info("SAER.PK single-shot auto-login succeeded (access_token acquired)");
+      return { attempted: true, requires2fa: false };
+    }
     for (const sel of SAER_SELECTORS.authenticatedShellIndicators) {
-      if ((await page.locator(sel).count().catch(() => 0)) > 0) {
+      if (!passStillVisible && (await page.locator(sel).count().catch(() => 0)) > 0) {
         logger.info("SAER.PK single-shot auto-login succeeded");
         return { attempted: true, requires2fa: false };
       }
@@ -129,7 +141,7 @@ async function attemptSingleAutoLogin(page: Page): Promise<{
     const postText = await page
       .evaluate(() => document.body?.innerText ?? "")
       .catch(() => "");
-    if (/google authenticator|two-step|verification code|authenticator code/i.test(postText)) {
+    if (/google authenticator|two-step|verification code|authenticator code|6-digit/i.test(postText)) {
       logger.info("SAER.PK auto-login reached 2FA screen; waiting for manual code");
       return { attempted: true, requires2fa: true };
     }
@@ -151,20 +163,23 @@ export async function inspectSessionOnPage(
   let currentUrl = page.url();
 
   const detectSignedIn = async (): Promise<{ hasShell: boolean; hasLoginForm: boolean }> => {
-    let hasShell = false;
-    for (const sel of SAER_SELECTORS.authenticatedShellIndicators) {
+    let hasLoginForm = false;
+    for (const sel of SAER_SELECTORS.loginFormIndicators) {
       const count = await page.locator(sel).count().catch(() => 0);
       if (count > 0) {
-        hasShell = true;
+        hasLoginForm = true;
         break;
       }
     }
-    let hasLoginForm = false;
-    if (!hasShell) {
-      for (const sel of SAER_SELECTORS.loginFormIndicators) {
+    const hasAccessToken = await page
+      .evaluate(() => Boolean(localStorage.getItem("access_token")))
+      .catch(() => false);
+    let hasShell = hasAccessToken;
+    if (!hasShell && !hasLoginForm) {
+      for (const sel of SAER_SELECTORS.authenticatedShellIndicators) {
         const count = await page.locator(sel).count().catch(() => 0);
         if (count > 0) {
-          hasLoginForm = true;
+          hasShell = true;
           break;
         }
       }

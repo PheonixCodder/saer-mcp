@@ -14,8 +14,8 @@ export const SAER_SELECTORS = {
   authenticatedShellIndicators: [
     'a[href*="/umrah-packages"]',
     'a[href*="/group-tickets"]',
-    'text=/LEDGER/i',
-    'text=/Booking History/i',
+    'header >> text=/LEDGER/i',
+    'a[href*="/bookings"], a[href*="/booking-history"]',
   ],
   umrahTabs: {
     allFlights: 'button:has-text("All flights"), [role="tab"]:has-text("All flights")',

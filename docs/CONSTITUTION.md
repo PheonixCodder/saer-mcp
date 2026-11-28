@@ -1,7 +1,7 @@
 # `saer-mcp` — Constitutional Invariants & Non-Negotiable Ground Truth
 
-**Version**: `1.0.0`
-**Owner Decisions Baseline**: [`OWNER_DECISIONS.md`](OWNER_DECISIONS.md) (`OD-01`–`OD-06`)
+**Version**: `1.1.0`
+**Owner Decisions Baseline**: [`OWNER_DECISIONS.md`](OWNER_DECISIONS.md) (`OD-01`–`OD-07`)
 **Enforcement Gate**: `node scripts/verify-cdd.mjs` (`npm run cdd:check`)
 
 > [!IMPORTANT]
@@ -15,7 +15,7 @@
 | :--- | :--- | :--- |
 | **`CONST-SEC-01`** | **Zero Booking & Zero Financial Mutation Hard-Ban (`OD-02`)** | Runtime code in `src/` MUST NEVER click, submit, or invoke `Book`, `Book Now`, `Place order`, `Send to desk`, `Cancel booking`, `Add deposit`, `Add bank account`, or `Profile` save endpoints on `agent.saer.pk`. Permitted portal interactions are strictly read-only session checks, manual login on `agent.saer.pk`, tab/filter/detail/markup/ledger reads, and non-destructive `Export` (`Send to your customer`) downloads. Enforced by static source assertions in `tests/security/readonly-guard.test.ts`. |
 | **`CONST-SEC-02`** | **Zero Credential, 2FA, Cookie, or Token Leakage (`OD-01`)** | Passwords, Google Authenticator 2FA codes, cookies, session tokens, and `~/.saer-mcp/token` MUST live strictly outside Git (`~/.saer-mcp/`). `src/logger.ts` and `src/discover.ts` scrub credentials, cookies, emails, phone numbers, and authorization/session tokens before writing stderr logs or saving test fixtures. Never automate or bypass 2FA. |
-| **`CONST-SEC-03`** | **Client-Facing Wholesale & Supplier Redaction (`OD-05`)** | Client-facing quote formatters (`saer_format_quote`) MUST strip `100%` of SAER.PK wholesale net rates (`saerNetPkr`), portal markup internals, and `saer.pk` / `Saer Karo` supplier identifiers, emitting only retail PKR figures and Al Ramlah Travels branding (`+92 327 4029701`). |
+| **`CONST-SEC-03`** | **Client-Facing Wholesale Redaction vs. Agency-Internal B2B Sync (`OD-05`, `OD-07`)** | Client-facing quote formatters (`saer_format_quote`) MUST strip `100%` of SAER.PK wholesale net rates (`saerNetPkr`), portal markup internals, and `saer.pk` / `Saer Karo` supplier identifiers, emitting only retail PKR figures and Al Ramlah Travels branding (`+92 327 4029701`). Conversely, authenticated agency-internal B2B sync tools (`saer_export_alramlah` v2 & `saer_push_alramlah`) emit `al-ramlah-vendor-sync/v2` `trueNetPkr` (`packages[]` + `tickets[]`) strictly to Al Ramlah Travels' admin-gated `/api/admin/vendor-sync` endpoint (`ALRAMLAH_SYNC_URL` allowlisted to `localhost`, `127.0.0.1`, or `https://alramlahtravels.com/...`, never `saer.pk`). |
 | **`CONST-SEC-04`** | **100% Entrypoint & Parser Zod Validation + Strict TS (`OD-06`)** | Every MCP tool input, HTTP coordinator request, and parsed portal/XHR record validates via `zod` schemas. Source and test files MUST contain `0` `any`, `@ts-ignore`, `@ts-expect-error`, or `eslint-disable`, and runtime modules MUST never write non-JSON-RPC text to `process.stdout`. |
 | **`CONST-SEC-05`** | **Non-Colliding Localhost Single-Owner Lock (`OD-05`)** | Coordinator binds strictly to `127.0.0.1:8789` (`SAER_MCP_PORT`) enforcing `Host` header allowlisting (`127.0.0.1:8789`, `localhost:8789`) and constant-time `X-Saer-Token` validation (`~/.saer-mcp/token`, `0600`). Dedicated Chrome uses `~/.saer-mcp/chrome-profile` on CDP `127.0.0.1:9335` (`SAER_MCP_CDP_PORT`), preventing collisions with `flow-mcp` (`:8787`/`:9333`) and `upsky-mcp` (`:8788`/`:9334`). |
 

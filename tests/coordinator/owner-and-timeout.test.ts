@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Core, StatusResult } from "../../src/core.js";
+import type {
+  Core,
+  ExportAlramlahResult,
+  PushAlramlahResult,
+  StatusResult,
+} from "../../src/core.js";
 import { TaskTracker } from "../../src/patience.js";
 import { RemoteCore } from "../../src/remote.js";
 import { startCoordinatorServer } from "../../src/server.js";
@@ -31,7 +36,34 @@ function makeFakeCore(): Core {
         hint: "ok",
       };
     },
-  };
+    async exportAlramlah(): Promise<ExportAlramlahResult> {
+      return {
+        exportedAtPkt: "2026-11-27 18:00:00 PKT",
+        packageCount: 0,
+        totalHotelOptionsCount: 0,
+        ticketCount: 0,
+        payload: {
+          schemaVersion: "al-ramlah-vendor-sync/v2",
+          vendor: "saer",
+          exportedAtIso: "2026-11-27T18:00:00.000Z",
+          packages: [],
+          tickets: [],
+        },
+      };
+    },
+    async pushAlramlah(): Promise<PushAlramlahResult> {
+      return {
+        ok: true,
+        status: 200,
+        syncUrl: "http://localhost:3000/api/admin/vendor-sync",
+        pushedAtIso: "2026-11-27T18:00:00.000Z",
+        exportedAtPkt: "2026-11-27 18:00:00 PKT",
+        packageCount: 0,
+        ticketCount: 0,
+        response: { synced: true },
+      };
+    },
+  } as Core;
 }
 
 describe("Spec 0001: Single-Owner Coordinator & 45s Timeout Shield", () => {
@@ -64,11 +96,21 @@ describe("Spec 0001: Single-Owner Coordinator & 45s Timeout Shield", () => {
       });
       expect(sibling.role).toBe("client");
 
-      // RemoteCore proxies authenticated calls cleanly
+      // RemoteCore proxies authenticated calls cleanly (including exportAlramlah & pushAlramlah)
       const remote = new RemoteCore(owner.port, tokenFile);
       const res = await remote.status({});
       expect(res.name).toBe("saer-mcp");
       expect(res.role).toBe("client");
+
+      const exported = await remote.exportAlramlah({ optionId: "fl-1#0" });
+      expect(exported.payload.schemaVersion).toBe("al-ramlah-vendor-sync/v2");
+
+      const pushed = await remote.pushAlramlah({
+        optionIds: ["fl-1#0"],
+        includeTickets: true,
+      });
+      expect(pushed.ok).toBe(true);
+      expect(pushed.status).toBe(200);
     } finally {
       await owner.close();
     }

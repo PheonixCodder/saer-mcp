@@ -24,7 +24,7 @@
 ## Context-Driven & Spec-Driven Orchestration (CDD + SDD)
 
 1. **Ground Truth First**:
-   - Check [docs/CONSTITUTION.md](docs/CONSTITUTION.md) (`CONST-*` non-negotiables), [docs/OWNER_DECISIONS.md](docs/OWNER_DECISIONS.md) (`OD-01`–`OD-06`), [docs/INDEX.md](docs/INDEX.md) (Capability Atlas), [PRODUCT.md](PRODUCT.md), and [docs/journal/PROMPT_LEDGER.md](docs/journal/PROMPT_LEDGER.md).
+   - Check [docs/CONSTITUTION.md](docs/CONSTITUTION.md) (`CONST-*` non-negotiables), [docs/OWNER_DECISIONS.md](docs/OWNER_DECISIONS.md) (`OD-01`–`OD-07`), [docs/INDEX.md](docs/INDEX.md) (Capability Atlas), [PRODUCT.md](PRODUCT.md), and [docs/journal/PROMPT_LEDGER.md](docs/journal/PROMPT_LEDGER.md).
 2. **Lifecycle & Deterministic Gates**:
    - **Prompt Recording (`CONST-CDD-01`)**: Record every user prompt and task outcome in [docs/journal/PROMPT_LEDGER.md](docs/journal/PROMPT_LEDGER.md) via [prompt-ledger](.agents/skills/prompt-ledger/).
    - `/scope` -> Tracks ordered vertical slices in [docs/scope/scope.md](docs/scope/scope.md).
@@ -51,12 +51,12 @@ npm start             # Start saer-mcp stdio server (MCP tools + saer://playbook
 
 ## MCP Tool Surface (`src/index.ts` -> `src/core.ts`)
 
-- `saer_status`, `saer_wait`, `saer_inventory_summary`, `saer_packages_search`, `saer_land_packages_search`, `saer_packages_compare`, `saer_package_details`, `saer_package_verify_price`, `saer_tickets_search`, `saer_package_vs_ticket`, `saer_package_export`, `saer_format_quote`, `saer_export_alramlah`, and resource `saer://playbook`.
+- `saer_status`, `saer_wait`, `saer_inventory_summary`, `saer_packages_search`, `saer_land_packages_search`, `saer_packages_compare`, `saer_package_details`, `saer_package_verify_price`, `saer_tickets_search`, `saer_package_vs_ticket`, `saer_package_export`, `saer_format_quote`, `saer_export_alramlah` (v2), `saer_push_alramlah`, and resource `saer://playbook`.
 
 ## Specs, Journal & Governance Artifacts
 
 - **Constitution & Invariants (`CONST-*`)**: [docs/CONSTITUTION.md](docs/CONSTITUTION.md)
-- **Ratified Owner Decisions (`OD-01`–`OD-06`)**: [docs/OWNER_DECISIONS.md](docs/OWNER_DECISIONS.md)
+- **Ratified Owner Decisions (`OD-01`–`OD-07`)**: [docs/OWNER_DECISIONS.md](docs/OWNER_DECISIONS.md)
 - **Capability-to-Code-to-Test Atlas**: [docs/INDEX.md](docs/INDEX.md)
 - **Product Truth**: [PRODUCT.md](PRODUCT.md)
 - **Living Scope & Spec Template**: [docs/scope/scope.md](docs/scope/scope.md) & [docs/specs/_TEMPLATE.md](docs/specs/_TEMPLATE.md)
@@ -66,7 +66,7 @@ npm start             # Start saer-mcp stdio server (MCP tools + saer://playbook
 
 - **Zero Booking / Financial Mutation (`CONST-SEC-01`)**: Never click or submit `Book`, `Book Now`, `Place order`, `Send to desk`, `Cancel booking`, `Add deposit`, `Add bank account`, or `Profile` save buttons on `agent.saer.pk`.
 - **Zero Credential / 2FA / Cookie Leakage (`CONST-SEC-02`)**: Never store passwords, 2FA codes, cookies, or session tokens in Git, specs, fixtures, or chat; scrub PII/tokens from stderr logs and discovery captures.
-- **Client Wholesale & Supplier Redaction (`CONST-SEC-03`)**: Strip `saerNetPkr`, portal markup internals, and `saer.pk` / `Saer Karo` supplier branding from all client-facing WhatsApp quotes.
+- **Client Wholesale Redaction vs. Agency B2B Sync (`CONST-SEC-03`, `OD-07`)**: Strip `saerNetPkr`, portal markup internals, and `saer.pk` / `Saer Karo` supplier branding from all client-facing WhatsApp quotes (`saer_format_quote`); agency-internal `saer_export_alramlah` v2 & `saer_push_alramlah` emit `al-ramlah-vendor-sync/v2` `trueNetPkr` exclusively to Al Ramlah Travels' allowlisted `/api/admin/vendor-sync`.
 - **100% Zod & Strict TypeScript (`CONST-SEC-04`)**: Validate every MCP input, HTTP payload, and scraped record with `zod`; `0` `any`, `@ts-ignore`, `@ts-expect-error`, or `eslint-disable`. Clean `stdout` (stderr logging only).
 - **Portal Markup Stripping & Family Math (`CONST-DOM-01`..`02`)**: Detect and strip active `Profile > Markup` to compute true `saerNetPkr`, preserve `"On Request"` / `"Fare on request"` on missing tiers & infants, and count `Adults + Children (with/without bed)` for flight seats (`Infants = 0` seats/beds).
 
@@ -75,4 +75,4 @@ npm start             # Start saer-mcp stdio server (MCP tools + saer://playbook
 - **SDD & CDD Workflow (`jsmastery-pro/skills`)**: [scope](.agents/skills/scope/), [architect](.agents/skills/architect/), [audit](.agents/skills/audit/), [develop](.agents/skills/develop/), [check](.agents/skills/check/), [test](.agents/skills/test/), [debug](.agents/skills/debug/), [document](.agents/skills/document/), [sync](.agents/skills/sync/)
 - **SAER.PK Domain & Governance**: [saer-portal-dom](.agents/skills/saer-portal-dom/), [prompt-ledger](.agents/skills/prompt-ledger/)
 
-_Synchronized through Slice 9 (`Spec 0010`, Session 01)._
+_Synchronized through Slice 10 (`Spec 0011`, Session 02)._

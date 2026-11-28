@@ -230,14 +230,28 @@ async function main(): Promise<void> {
   server.registerTool(
     "saer_export_alramlah",
     {
-      title: "Export Package to Al Ramlah Studio v1 JSON",
+      title: "Export Packages & Tickets to Al Ramlah Vendor Sync v2 JSON",
       description:
-        "Exports a normalized SAER.PK Umrah package into al-ramlah-studio/v1 JSON format.",
+        "Exports normalized SAER.PK Umrah packages (All flights & Without flight), Group Air Tickets, optional compact Flight-Matrix grouping (groupByFlightMatrix: true), and Haramain hotel directory (includeCalculatorCatalog: true) into al-ramlah-vendor-sync/v2 JSON. Supports maxFlightsToExpand: 0 for all 285+ flights.",
       inputSchema: shapes.exportAlramlah,
     },
     async (args) =>
       toJsonContent(
         await tracker.runPatient("saer_export_alramlah", core.exportAlramlah(args)),
+      ),
+  );
+
+  server.registerTool(
+    "saer_push_alramlah",
+    {
+      title: "Push SAER.PK Inventory to Al Ramlah Travels Admin Sync API",
+      description:
+        "Builds an al-ramlah-vendor-sync/v2 batch payload (packages[], optional hotelOptions[] Flight-Matrix, tickets[], optional calculatorCatalog.hotels[]) and POSTs it with Bearer authentication to Al Ramlah Travels' /api/admin/vendor-sync endpoint (ALRAMLAH_SYNC_URL / ALRAMLAH_SYNC_TOKEN).",
+      inputSchema: shapes.pushAlramlah,
+    },
+    async (args) =>
+      toJsonContent(
+        await tracker.runPatient("saer_push_alramlah", core.pushAlramlah(args)),
       ),
   );
 

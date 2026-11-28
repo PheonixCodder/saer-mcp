@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_ALRAMLAH_SYNC_URL,
   hasAutoLoginCredentials,
+  loadAlRamlahSyncConfig,
   loadAutoLoginCredentials,
   parseDotEnv,
 } from "../../src/auth-vault.js";
@@ -62,5 +64,51 @@ describe("Spec 0010: External ~/.saer-mcp/.env Vault & Secret Redaction", () => 
     });
     expect(line).not.toContain("ops@alramlahtravels.com");
     expect(line).not.toContain("SuperSecret123");
+  });
+
+  it("loads ALRAMLAH_SYNC_URL & ALRAMLAH_SYNC_TOKEN and scrubs Bearer/sync tokens in logs (covers: AC-4)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "saer-sync-cfg-"));
+    tempDirs.push(dir);
+
+    const prevUrl = process.env.ALRAMLAH_SYNC_URL;
+    const prevToken = process.env.ALRAMLAH_SYNC_TOKEN;
+    delete process.env.ALRAMLAH_SYNC_URL;
+    delete process.env.ALRAMLAH_SYNC_TOKEN;
+
+    try {
+      const defaults = loadAlRamlahSyncConfig(join(dir, "missing.env"));
+      expect(defaults.syncUrl).toBe(DEFAULT_ALRAMLAH_SYNC_URL);
+      expect(defaults.syncToken).toBeNull();
+
+      const customFile = join(dir, ".env");
+      writeFileSync(
+        customFile,
+        [
+          "ALRAMLAH_SYNC_URL=https://alramlahtravels.com/api/admin/vendor-sync",
+          "ALRAMLAH_SYNC_TOKEN=alr_live_super_secret_token_42",
+        ].join("\n"),
+        "utf8",
+      );
+      const loaded = loadAlRamlahSyncConfig(customFile);
+      expect(loaded).toEqual({
+        syncUrl: "https://alramlahtravels.com/api/admin/vendor-sync",
+        syncToken: "alr_live_super_secret_token_42",
+      });
+
+      process.env.ALRAMLAH_SYNC_TOKEN = "alr_env_raw_secret_77";
+      const logLine = formatLogLine("info", "sync push", {
+        alramlah_sync_token: "alr_live_super_secret_token_42",
+        authorization: "Bearer custom_bearer_token_88",
+        rawMessage: "failed with alr_env_raw_secret_77",
+      });
+      expect(logLine).not.toContain("alr_live_super_secret_token_42");
+      expect(logLine).not.toContain("custom_bearer_token_88");
+      expect(logLine).not.toContain("alr_env_raw_secret_77");
+    } finally {
+      if (prevUrl !== undefined) process.env.ALRAMLAH_SYNC_URL = prevUrl;
+      else delete process.env.ALRAMLAH_SYNC_URL;
+      if (prevToken !== undefined) process.env.ALRAMLAH_SYNC_TOKEN = prevToken;
+      else delete process.env.ALRAMLAH_SYNC_TOKEN;
+    }
   });
 });

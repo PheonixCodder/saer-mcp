@@ -15,7 +15,7 @@ import type {
 import { formatPktTimestamp } from "../platform.js";
 import { saerApiJson, saerApiJsonBatch } from "./api.js";
 
-const FlightBoardHotelMetaSchema = z.object({
+export const FlightBoardHotelMetaSchema = z.object({
   name: z.string(),
   city: z.string(),
   distance_meters: z.number().nullable().optional(),
@@ -28,6 +28,8 @@ const FlightBoardHotelMetaSchema = z.object({
   road: z.string().nullable().optional(),
   shuttle: z.boolean().nullable().optional(),
 });
+
+export type FlightBoardHotelMeta = z.infer<typeof FlightBoardHotelMetaSchema>;
 
 const FlightBoardRowSchema = z.object({
   hotels: z.array(
@@ -43,6 +45,7 @@ const FlightBoardRowSchema = z.object({
   prices: z
     .object({
       sharing: z.number().nullable().optional(),
+      quint: z.number().nullable().optional(),
       double: z.number().nullable().optional(),
       triple: z.number().nullable().optional(),
       quad: z.number().nullable().optional(),
@@ -64,13 +67,17 @@ const FlightBoardFlightSchema = z.object({
     arrival_city: z.string().optional().default(""),
     arrival_city_name: z.string().optional().default(""),
     departure_datetime: z.string().optional().default(""),
+    arrival_datetime: z.string().optional().default(""),
     baggage_weight: z.string().nullable().optional(),
+    meal: z.union([z.boolean(), z.string()]).nullable().optional(),
+    meal_included: z.boolean().nullable().optional(),
     return_trip: z
       .object({
         flight_number: z.string().optional().default(""),
         departure_city: z.string().optional().default(""),
         arrival_city: z.string().optional().default(""),
         departure_datetime: z.string().optional().default(""),
+        arrival_datetime: z.string().optional().default(""),
         baggage_weight: z.string().nullable().optional(),
       })
       .nullable()
@@ -164,6 +171,15 @@ export function buildCandidatesFromBoard(
         double: row.prices.double ?? null,
       };
 
+      const mealIncluded =
+        typeof fd.meal_included === "boolean"
+          ? fd.meal_included
+          : typeof fd.meal === "boolean"
+            ? fd.meal
+            : typeof fd.meal === "string"
+              ? /yes|included|true/i.test(fd.meal)
+              : null;
+
       out.push({
         packageId: `${fl.flight_id}#${idx}`,
         flightId: fl.flight_id,
@@ -182,16 +198,24 @@ export function buildCandidatesFromBoard(
         returnAirportDestCode: retDest,
         departureDate: fl.departure_date,
         departureDatetime: fd.departure_datetime,
+        arrivalDatetime: fd.arrival_datetime || null,
         returnDate,
         returnDatetime: returnDt,
+        returnArrivalDatetime: fd.return_trip?.arrival_datetime || null,
         baggageOutbound: fd.baggage_weight ?? null,
         baggageReturn: fd.return_trip?.baggage_weight ?? null,
+        mealIncluded,
+        includesTransport: true,
         seatsAvailable: fl.seats,
         packageDays: fl.package_days,
         numNights: row.num_days,
         infantFarePending: fl.infant_fare_pending,
         hotels: enrichedHotels,
         rawPrices,
+        quintNetPkr:
+          row.prices.quint !== undefined && row.prices.quint !== null && row.prices.quint > 0
+            ? Math.round(row.prices.quint)
+            : null,
         rawAlreadyNet: true,
       });
     });
@@ -244,9 +268,11 @@ export async function fetchFlightBoardCandidates(options?: {
   }
 
   const [rawBoard, markup] = await Promise.all([
-    saerApiJson<unknown>(
-      `/api/public-packages/flight-board${options?.refresh ? "?refresh=true" : ""}`,
-    ),
+    options?.refresh
+      ? saerApiJson<unknown>("/api/public-packages/flight-board?refresh=true").catch(
+          () => saerApiJson<unknown>("/api/public-packages/flight-board"),
+        )
+      : saerApiJson<unknown>("/api/public-packages/flight-board"),
     getActivePortalMarkup().catch(() => ({ umrah: 0, groupTickets: 0, flights: 0 })),
   ]);
 
@@ -274,6 +300,22 @@ export async function fetchFlightBoardCandidates(options?: {
     portalMarkupUmrahPkr: markup.umrah,
     sourceUrl: SAER_UMRAH_URL,
   };
+}
+
+export async function getCachedOrLiveBoardHotels(options?: {
+  refresh?: boolean;
+}): Promise<Record<string, FlightBoardHotelMeta>> {
+  const now = Date.now();
+  if (
+    !options?.refresh &&
+    boardCache &&
+    now - boardCache.fetchedAtMs < CACHE_TTL_MS &&
+    Object.keys(boardCache.board.hotels).length > 0
+  ) {
+    return boardCache.board.hotels;
+  }
+  const summary = await fetchFlightBoardCandidates({ refresh: options?.refresh });
+  return summary.board.hotels;
 }
 
 export async function fetchFullRowsForFlight(
@@ -342,7 +384,7 @@ export async function fetchDeepExpandedCandidates(
 }> {
   const summary = await fetchFlightBoardCandidates({ refresh: options?.refresh });
   const billableSeats = options?.billableSeats ?? 1;
-  const maxFlights = options?.maxFlightsToExpand ?? 25;
+  const requestedMaxFlights = options?.maxFlightsToExpand;
 
   const originList = [
     ...(criteria.origin ? [criteria.origin] : []),
@@ -414,6 +456,10 @@ export async function fetchDeepExpandedCandidates(
     return true;
   });
 
+  const maxFlights =
+    requestedMaxFlights === 0
+      ? matchingFlights.length
+      : (requestedMaxFlights ?? 25);
   const toExpand = matchingFlights.slice(0, maxFlights);
   const allExpanded: RawPackageCandidate[] = [];
   const now = Date.now();
@@ -432,14 +478,25 @@ export async function fetchDeepExpandedCandidates(
     const paths = uncachedFlights.map(
       (fl) => `/api/public-packages/flight-board?flight=${encodeURIComponent(fl.flight_id)}`,
     );
+    const concurrency = uncachedFlights.length > 50 ? 4 : 6;
     const batchResults = await saerApiJsonBatch<{
       flight?: unknown;
       hotels?: Record<string, unknown>;
-    }>(paths, 6);
+    }>(paths, concurrency);
 
     batchResults.forEach((raw, idx) => {
       const fl = uncachedFlights[idx];
-      if (!fl || !raw?.flight) return;
+      if (!fl) return;
+      if (!raw?.flight) {
+        const fallbackRows = buildCandidatesFromBoard({
+          flights: [fl],
+          hotels: summary.board.hotels,
+        });
+        if (fallbackRows.length > 0) {
+          allExpanded.push(...fallbackRows);
+        }
+        return;
+      }
       const parsed = FlightBoardResponseSchema.parse({
         flights: [raw.flight],
         hotels: raw.hotels ?? summary.board.hotels,
@@ -651,10 +708,16 @@ export async function fetchLandPackages(input: LandPackageSearchInput): Promise<
       returnAirportDestCode: "OWN",
       departureDate: input.departureDate,
       departureDatetime: `${input.departureDate}T00:00:00`,
+      arrivalDatetime: null,
       returnDate: input.returnDate,
       returnDatetime: `${input.returnDate}T00:00:00`,
+      returnArrivalDatetime: null,
       baggageOutbound: null,
       baggageReturn: null,
+      mealIncluded: null,
+      includesTransport: !/\b(?:no\s*transport|none|without\s*transport)\b/i.test(
+        item.transport,
+      ),
       seatsAvailable: 99,
       packageDays: item.num_days ? item.num_days + 1 : totalNights + 1,
       numNights: item.num_days ?? totalNights,
@@ -666,6 +729,10 @@ export async function fetchLandPackages(input: LandPackageSearchInput): Promise<
         triple: extractTier("triple"),
         double: extractTier("double"),
       },
+      quintNetPkr:
+        typeof item.prices["quint"] === "number" && item.prices["quint"] > 0
+          ? item.prices["quint"]
+          : null,
       rawAlreadyNet: true,
     };
   });

@@ -7,6 +7,14 @@ export interface AutoLoginCredentials {
   password: string;
 }
 
+export const DEFAULT_ALRAMLAH_SYNC_URL =
+  "http://localhost:3000/api/admin/vendor-sync";
+
+export interface AlRamlahSyncConfig {
+  syncUrl: string;
+  syncToken: string | null;
+}
+
 export function credentialsFilePath(): string {
   return process.env.SAER_MCP_CREDENTIALS_FILE ?? join(HOME_DIR, ".env");
 }
@@ -49,4 +57,32 @@ export function loadAutoLoginCredentials(
 
 export function hasAutoLoginCredentials(customFile?: string): boolean {
   return loadAutoLoginCredentials(customFile) !== null;
+}
+
+/**
+ * Loads Al Ramlah Travels vendor-sync endpoint URL & Bearer token from `process.env`
+ * or outside-Git `~/.saer-mcp/.env` (CONST-SEC-02). Never exposes tokens in status or logs.
+ */
+export function loadAlRamlahSyncConfig(
+  customFile?: string,
+): AlRamlahSyncConfig {
+  const target = customFile ?? credentialsFilePath();
+  const fileVars = existsSync(target)
+    ? parseDotEnv(readFileSync(target, "utf8"))
+    : {};
+
+  const envUrl = process.env.ALRAMLAH_SYNC_URL?.trim();
+  const fileUrl = fileVars.ALRAMLAH_SYNC_URL?.trim();
+  const syncUrl =
+    (customFile ? fileUrl || envUrl : envUrl || fileUrl) ||
+    DEFAULT_ALRAMLAH_SYNC_URL;
+
+  const envToken = process.env.ALRAMLAH_SYNC_TOKEN?.trim();
+  const fileToken = fileVars.ALRAMLAH_SYNC_TOKEN?.trim();
+  const rawToken = customFile ? fileToken || envToken : envToken || fileToken;
+
+  return {
+    syncUrl,
+    syncToken: rawToken && rawToken.length > 0 ? rawToken : null,
+  };
 }

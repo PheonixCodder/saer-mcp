@@ -58,13 +58,17 @@ export interface NormalizedUmrahOption {
   routeSummary: string;
   departureDate: string;
   departureDatetime: string;
+  arrivalDatetime?: string | null;
   returnDate: string | null;
   returnDatetime: string | null;
+  returnArrivalDatetime?: string | null;
   baggageOutbound: string | null;
   baggageReturn: string | null;
   outboundBaggageKg?: number | null;
   returnBaggageKg?: number | null;
   isTwoPieceBaggage?: boolean;
+  mealIncluded?: boolean | null;
+  includesTransport?: boolean;
   seatsAvailable: number;
   lowSeatWarning: boolean;
   packageDays: number;
@@ -80,10 +84,15 @@ export interface NormalizedUmrahOption {
   makkahShuttle: boolean | null;
   makkahRoad: string | null;
   madinahHotelName: string | null;
+  madinahHotelType?: string | null;
+  madinahStars?: number | null;
   madinahDistanceMeters: number | null;
   madinahShuttle: boolean | null;
   madinahRoad: string | null;
   tiers: Record<RoomType, NormalizedPriceTier>;
+  quintNetPkr?: number | null;
+  childWithoutBedNetPkr?: number | null;
+  infantNetPkr?: number | null;
   matchedRoomType: RoomType;
   matchedRoomTypes: RoomType[];
   distanceBandLabel: string | null;
@@ -203,16 +212,23 @@ export interface RawPackageCandidate {
   returnAirportDestCode?: string | null;
   departureDate: string;
   departureDatetime: string;
+  arrivalDatetime?: string | null;
   returnDate: string | null;
   returnDatetime: string | null;
+  returnArrivalDatetime?: string | null;
   baggageOutbound: string | null;
   baggageReturn: string | null;
+  mealIncluded?: boolean | null;
+  includesTransport?: boolean;
   seatsAvailable: number;
   packageDays: number;
   numNights: number;
   infantFarePending: boolean;
   hotels: EnrichedHotelLeg[];
   rawPrices: Partial<Record<RoomType, number | null>>;
+  quintNetPkr?: number | null;
+  childWithoutBedNetPkr?: number | null;
+  infantNetPkr?: number | null;
   rawAlreadyNet: boolean;
 }
 
@@ -616,13 +632,17 @@ export function rankUmrahPackages(
       routeSummary,
       departureDate: c.departureDate,
       departureDatetime: c.departureDatetime,
+      arrivalDatetime: c.arrivalDatetime ?? null,
       returnDate: c.returnDate,
       returnDatetime: c.returnDatetime,
+      returnArrivalDatetime: c.returnArrivalDatetime ?? null,
       baggageOutbound: c.baggageOutbound,
       baggageReturn: c.baggageReturn,
       outboundBaggageKg,
       returnBaggageKg,
       isTwoPieceBaggage,
+      mealIncluded: c.mealIncluded ?? null,
+      includesTransport: c.includesTransport ?? true,
       seatsAvailable: c.seatsAvailable,
       lowSeatWarning: c.mode === "all_flights" && c.seatsAvailable <= 4,
       packageDays: c.packageDays,
@@ -638,10 +658,21 @@ export function rankUmrahPackages(
       makkahShuttle: makkah.shuttle,
       makkahRoad: makkah.road,
       madinahHotelName: madinah.name,
+      madinahHotelType: madinah.hotelType,
+      madinahStars: madinah.stars,
       madinahDistanceMeters: madinah.distanceMeters,
       madinahShuttle: madinah.shuttle,
       madinahRoad: madinah.road,
       tiers,
+      quintNetPkr: normalizeSaerTierPrice(
+        "sharing",
+        c.quintNetPkr,
+        activePortalMarkupPkr,
+        markup,
+        c.rawAlreadyNet,
+      ).saerNetPkr,
+      childWithoutBedNetPkr: c.childWithoutBedNetPkr ?? null,
+      infantNetPkr: c.infantNetPkr ?? null,
       matchedRoomType: selectedTier.roomType,
       matchedRoomTypes: passingRooms.map((r) => r.roomType),
       distanceBandLabel,

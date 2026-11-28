@@ -15,8 +15,12 @@ import {
   type RankedPackagesOutput,
 } from "./domain/ranking.js";
 import {
-  exportAlRamlahStudioJson,
-  type AlRamlahStudioPackageV1,
+  buildAlRamlahVendorSyncV2,
+  mapBoardHotelsToCalculatorCatalog,
+  pushAlRamlahVendorSync,
+  type AlRamlahVendorSyncCalculatorCatalogV2,
+  type AlRamlahVendorSyncPayloadV2,
+  type PushAlRamlahVendorSyncResult,
 } from "./formatters/alramlah-studio.js";
 import {
   formatMultiUmrahWhatsAppQuote,
@@ -40,13 +44,157 @@ import {
   fetchFlightBoardCandidates,
   fetchFullRowsForFlight,
   fetchLandPackages,
+  getCachedOrLiveBoardHotels,
   verifyLivePackagePrice,
 } from "./site/packages.js";
 import { checkSaerSession, type SessionStatus } from "./site/session.js";
 import {
   searchGroupTickets,
+  type NormalizedGroupTicket,
   type TicketsSearchOutput,
 } from "./site/tickets.js";
+
+const packagesSearchShape = {
+  origin: z.string().optional(),
+  origins: z.array(z.string()).optional(),
+  landingCity: z.string().optional(),
+  routePattern: z.string().optional(),
+  airline: z.string().optional(),
+  airlines: z.array(z.string()).optional(),
+  departureDateFrom: z.string().optional(),
+  departureDateTo: z.string().optional(),
+  returnDateTo: z.string().optional(),
+  minDays: z.number().int().optional(),
+  maxDays: z.number().int().optional(),
+  minNights: z.number().int().optional(),
+  maxNights: z.number().int().optional(),
+  minMakkahNights: z.number().int().optional(),
+  minMadinahNights: z.number().int().optional(),
+  firstCity: z.enum(["Makkah", "Madinah"]).optional(),
+  roomTypes: z.array(RoomTypeSchema).optional(),
+  mixedRoomAllocation: MixedRoomAllocationSchema.optional(),
+  maxMakkahDistanceMeters: z.number().optional(),
+  maxMadinahDistanceMeters: z.number().optional(),
+  distanceBandsMeters: z.array(z.number().positive()).optional(),
+  walkingOnly: z.boolean().optional(),
+  madinahWalkingOnly: z.boolean().optional(),
+  minMakkahStars: z.number().min(0).max(5).optional(),
+  makkahHotelTypes: z.array(z.string()).optional(),
+  makkahRoadQuery: z.string().optional(),
+  madinahRoadQuery: z.string().optional(),
+  makkahHotelQuery: z.string().optional(),
+  madinahHotelQuery: z.string().optional(),
+  excludeHotelQuery: z.string().optional(),
+  maxRetailPerAdultPkr: z.number().optional(),
+  minRetailPerAdultPkr: z.number().optional(),
+  maxSaerNetPerAdultPkr: z.number().optional(),
+  directOnly: z.boolean().optional(),
+  minBaggageKg: z.number().optional(),
+  minOutboundBaggageKg: z.number().optional(),
+  minReturnBaggageKg: z.number().optional(),
+  twoPieceBaggageOnly: z.boolean().optional(),
+  departureTimeWindow: z.enum(["morning", "afternoon", "evening", "night"]).optional(),
+  departureWeekdays: z
+    .array(z.enum(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]))
+    .optional(),
+  excludeLateNightReturn: z.boolean().optional(),
+  infantPricedOnly: z.boolean().optional(),
+  adults: z.number().int().min(1).optional(),
+  childrenWithBed: z.number().int().min(0).optional(),
+  childrenWithoutBed: z.number().int().min(0).optional(),
+  infants: z.number().int().min(0).optional(),
+  markupPkr: z.number().min(0).optional(),
+  markupPercent: z.number().min(0).max(100).optional(),
+  minMarginPkr: z.number().min(0).optional(),
+  makkahZiyaratPkr: z.number().min(0).optional(),
+  madinahZiyaratPkr: z.number().min(0).optional(),
+  expandAllRows: z.boolean().optional(),
+  maxFlightsToExpand: z.number().int().min(0).max(2000).optional(),
+  groupByFlight: z.boolean().optional(),
+  sortBy: z
+    .enum(["cheapest", "closest_makkah", "earliest_departure", "most_seats"])
+    .optional(),
+  limit: z.number().int().min(0).max(200000).optional(),
+  refresh: z.boolean().optional(),
+} as const;
+
+const landPackagesSearchShape = {
+  landingCity: z.enum(["Jeddah", "Madinah"]),
+  returnFromCity: z.enum(["Jeddah", "Madinah"]),
+  departureDate: z.string(),
+  returnDate: z.string(),
+  makkahNights: z.number().int().min(1),
+  madinahNights: z.number().int().min(1),
+  adults: z.number().int().min(1).default(2),
+  childrenWithBed: z.number().int().min(0).default(0),
+  childrenWithoutBed: z.number().int().min(0).default(0),
+  infants: z.number().int().min(0).default(0),
+  isSharing: z.boolean().default(false),
+  rooms: z.number().int().min(1).default(1),
+  roomTypes: z.array(RoomTypeSchema).optional(),
+  maxMakkahDistanceMeters: z.number().optional(),
+  distanceBandsMeters: z.array(z.number().positive()).optional(),
+  walkingOnly: z.boolean().optional(),
+  makkahRoadQuery: z.string().optional(),
+  makkahHotelQuery: z.string().optional(),
+  excludeHotelQuery: z.string().optional(),
+  maxRetailPerAdultPkr: z.number().optional(),
+  markupPkr: z.number().min(0).optional(),
+  markupPercent: z.number().min(0).max(100).optional(),
+  limit: z.number().int().min(0).max(200).optional(),
+} as const;
+
+const ticketsSearchShape = {
+  sector: z.string().optional(),
+  origin: z.string().optional(),
+  destination: z.string().optional(),
+  airline: z.string().optional(),
+  tripType: z.string().optional(),
+  departureDateFrom: z.string().optional(),
+  departureDateTo: z.string().optional(),
+  minTripDays: z.number().int().optional(),
+  maxTripDays: z.number().int().optional(),
+  maxRetailAdultPkr: z.number().optional(),
+  minRetailAdultPkr: z.number().optional(),
+  mealOnly: z.boolean().optional(),
+  adults: z.number().int().min(1).optional(),
+  children: z.number().int().min(0).optional(),
+  infants: z.number().int().min(0).optional(),
+  markupPkr: z.number().min(0).optional(),
+  markupPercent: z.number().min(0).max(100).optional(),
+  minMarginPkr: z.number().min(0).optional(),
+  limit: z.number().int().min(0).max(10000).optional(),
+  refresh: z.boolean().optional(),
+} as const;
+
+const vendorSyncShape = {
+  optionId: z.string().optional(),
+  packageId: z.string().optional(),
+  optionIds: z.array(z.string()).max(2000).optional(),
+  packageIds: z.array(z.string()).max(2000).optional(),
+  mode: z.enum(["all_flights", "without_flight", "both"]).optional(),
+  includePackages: z.boolean().optional(),
+  includeTickets: z.boolean().optional(),
+  groupByFlightMatrix: z.boolean().optional(),
+  includeCalculatorCatalog: z.boolean().optional(),
+  ...packagesSearchShape,
+  limit: z.number().int().min(0).max(200000).optional(),
+  packageFilters: z
+    .object({
+      ...packagesSearchShape,
+      limit: z.number().int().min(0).max(200000).optional(),
+    })
+    .optional(),
+  landSearch: z.object(landPackagesSearchShape).optional(),
+  returnFromCity: z.enum(["Jeddah", "Madinah"]).optional(),
+  departureDate: z.string().optional(),
+  returnDate: z.string().optional(),
+  makkahNights: z.number().int().min(1).optional(),
+  madinahNights: z.number().int().min(1).optional(),
+  isSharing: z.boolean().optional(),
+  rooms: z.number().int().min(1).optional(),
+  ticketFilters: z.object(ticketsSearchShape).optional(),
+} as const;
 
 export const shapes = {
   status: {
@@ -61,94 +209,8 @@ export const shapes = {
     origin: z.string().optional(),
     refresh: z.boolean().optional(),
   },
-  packagesSearch: {
-    origin: z.string().optional(),
-    origins: z.array(z.string()).optional(),
-    landingCity: z.string().optional(),
-    routePattern: z.string().optional(),
-    airline: z.string().optional(),
-    airlines: z.array(z.string()).optional(),
-    departureDateFrom: z.string().optional(),
-    departureDateTo: z.string().optional(),
-    returnDateTo: z.string().optional(),
-    minDays: z.number().int().optional(),
-    maxDays: z.number().int().optional(),
-    minNights: z.number().int().optional(),
-    maxNights: z.number().int().optional(),
-    minMakkahNights: z.number().int().optional(),
-    minMadinahNights: z.number().int().optional(),
-    firstCity: z.enum(["Makkah", "Madinah"]).optional(),
-    roomTypes: z.array(RoomTypeSchema).optional(),
-    mixedRoomAllocation: MixedRoomAllocationSchema.optional(),
-    maxMakkahDistanceMeters: z.number().optional(),
-    maxMadinahDistanceMeters: z.number().optional(),
-    distanceBandsMeters: z.array(z.number().positive()).optional(),
-    walkingOnly: z.boolean().optional(),
-    madinahWalkingOnly: z.boolean().optional(),
-    minMakkahStars: z.number().min(0).max(5).optional(),
-    makkahHotelTypes: z.array(z.string()).optional(),
-    makkahRoadQuery: z.string().optional(),
-    madinahRoadQuery: z.string().optional(),
-    makkahHotelQuery: z.string().optional(),
-    madinahHotelQuery: z.string().optional(),
-    excludeHotelQuery: z.string().optional(),
-    maxRetailPerAdultPkr: z.number().optional(),
-    minRetailPerAdultPkr: z.number().optional(),
-    maxSaerNetPerAdultPkr: z.number().optional(),
-    directOnly: z.boolean().optional(),
-    minBaggageKg: z.number().optional(),
-    minOutboundBaggageKg: z.number().optional(),
-    minReturnBaggageKg: z.number().optional(),
-    twoPieceBaggageOnly: z.boolean().optional(),
-    departureTimeWindow: z.enum(["morning", "afternoon", "evening", "night"]).optional(),
-    departureWeekdays: z
-      .array(z.enum(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]))
-      .optional(),
-    excludeLateNightReturn: z.boolean().optional(),
-    infantPricedOnly: z.boolean().optional(),
-    adults: z.number().int().min(1).optional(),
-    childrenWithBed: z.number().int().min(0).optional(),
-    childrenWithoutBed: z.number().int().min(0).optional(),
-    infants: z.number().int().min(0).optional(),
-    markupPkr: z.number().min(0).optional(),
-    markupPercent: z.number().min(0).max(100).optional(),
-    minMarginPkr: z.number().min(0).optional(),
-    makkahZiyaratPkr: z.number().min(0).optional(),
-    madinahZiyaratPkr: z.number().min(0).optional(),
-    expandAllRows: z.boolean().optional(),
-    maxFlightsToExpand: z.number().int().min(1).max(60).optional(),
-    groupByFlight: z.boolean().optional(),
-    sortBy: z
-      .enum(["cheapest", "closest_makkah", "earliest_departure", "most_seats"])
-      .optional(),
-    limit: z.number().int().min(0).max(1000).optional(),
-    refresh: z.boolean().optional(),
-  },
-  landPackagesSearch: {
-    landingCity: z.enum(["Jeddah", "Madinah"]),
-    returnFromCity: z.enum(["Jeddah", "Madinah"]),
-    departureDate: z.string(),
-    returnDate: z.string(),
-    makkahNights: z.number().int().min(1),
-    madinahNights: z.number().int().min(1),
-    adults: z.number().int().min(1).default(2),
-    childrenWithBed: z.number().int().min(0).default(0),
-    childrenWithoutBed: z.number().int().min(0).default(0),
-    infants: z.number().int().min(0).default(0),
-    isSharing: z.boolean().default(false),
-    rooms: z.number().int().min(1).default(1),
-    roomTypes: z.array(RoomTypeSchema).optional(),
-    maxMakkahDistanceMeters: z.number().optional(),
-    distanceBandsMeters: z.array(z.number().positive()).optional(),
-    walkingOnly: z.boolean().optional(),
-    makkahRoadQuery: z.string().optional(),
-    makkahHotelQuery: z.string().optional(),
-    excludeHotelQuery: z.string().optional(),
-    maxRetailPerAdultPkr: z.number().optional(),
-    markupPkr: z.number().min(0).optional(),
-    markupPercent: z.number().min(0).max(100).optional(),
-    limit: z.number().int().min(0).max(200).optional(),
-  },
+  packagesSearch: packagesSearchShape,
+  landPackagesSearch: landPackagesSearchShape,
   packagesCompare: {
     packageIds: z.array(z.string()).min(1).max(10),
     roomType: RoomTypeSchema.optional(),
@@ -183,28 +245,7 @@ export const shapes = {
     rooms: z.number().int().min(1).default(1),
     roomDistribution: z.record(z.string(), z.number().int().min(0)).optional(),
   },
-  ticketsSearch: {
-    sector: z.string().optional(),
-    origin: z.string().optional(),
-    destination: z.string().optional(),
-    airline: z.string().optional(),
-    tripType: z.string().optional(),
-    departureDateFrom: z.string().optional(),
-    departureDateTo: z.string().optional(),
-    minTripDays: z.number().int().optional(),
-    maxTripDays: z.number().int().optional(),
-    maxRetailAdultPkr: z.number().optional(),
-    minRetailAdultPkr: z.number().optional(),
-    mealOnly: z.boolean().optional(),
-    adults: z.number().int().min(1).optional(),
-    children: z.number().int().min(0).optional(),
-    infants: z.number().int().min(0).optional(),
-    markupPkr: z.number().min(0).optional(),
-    markupPercent: z.number().min(0).max(100).optional(),
-    minMarginPkr: z.number().min(0).optional(),
-    limit: z.number().int().min(1).max(200).optional(),
-    refresh: z.boolean().optional(),
-  },
+  ticketsSearch: ticketsSearchShape,
   packageVsTicket: {
     fullPackageName: z.string(),
     fullPackageNetPerAdultPkr: z.number().positive(),
@@ -232,11 +273,8 @@ export const shapes = {
     markupPercent: z.number().min(0).max(100).optional(),
     customNote: z.string().optional(),
   },
-  exportAlramlah: {
-    packageId: z.string(),
-    markupPkr: z.number().min(0).optional(),
-    markupPercent: z.number().min(0).max(100).optional(),
-  },
+  exportAlramlah: vendorSyncShape,
+  pushAlramlah: vendorSyncShape,
 } as const;
 
 export type StatusArgs = z.infer<z.ZodObject<typeof shapes.status>>;
@@ -251,6 +289,7 @@ export type PackageVsTicketArgs = z.infer<z.ZodObject<typeof shapes.packageVsTic
 export type PackageExportArgs = z.infer<z.ZodObject<typeof shapes.packageExport>>;
 export type FormatQuoteArgs = z.infer<z.ZodObject<typeof shapes.formatQuote>>;
 export type ExportAlramlahArgs = z.infer<z.ZodObject<typeof shapes.exportAlramlah>>;
+export type PushAlramlahArgs = z.infer<z.ZodObject<typeof shapes.pushAlramlah>>;
 
 export interface StatusResult {
   name: "saer-mcp";
@@ -338,7 +377,14 @@ export interface FormatQuoteResult {
 
 export interface ExportAlramlahResult {
   exportedAtPkt: string;
-  studioPayload: AlRamlahStudioPackageV1;
+  packageCount: number;
+  totalHotelOptionsCount: number;
+  ticketCount: number;
+  payload: AlRamlahVendorSyncPayloadV2;
+}
+
+export interface PushAlramlahResult extends PushAlRamlahVendorSyncResult {
+  exportedAtPkt: string;
 }
 
 export interface Core {
@@ -353,7 +399,8 @@ export interface Core {
   packageVsTicket(args: PackageVsTicketArgs): Promise<PackageVsTicketAnalysis>;
   packageExport(args: PackageExportArgs): Promise<PackageExportResult>;
   formatQuote(args: FormatQuoteArgs): Promise<FormatQuoteResult>;
-  exportAlramlah(args: ExportAlramlahArgs): Promise<ExportAlramlahResult>;
+  exportAlramlah(args?: ExportAlramlahArgs): Promise<ExportAlramlahResult>;
+  pushAlramlah(args?: PushAlramlahArgs): Promise<PushAlramlahResult>;
 }
 
 function shouldDeepExpand(args?: PackagesSearchArgs): boolean {
@@ -380,14 +427,14 @@ export class LocalCore implements Core {
   constructor(private readonly coordinatorPort: number) {}
 
   async status(args?: StatusArgs): Promise<StatusResult> {
-    const cdpReachable = await isCdpUp();
+    let cdpReachable = await isCdpUp();
+    const autoLoginConfigured = hasAutoLoginCredentials();
     let session: SessionStatus | null = null;
 
-    if (cdpReachable && args?.checkLiveSession !== false) {
+    if ((cdpReachable || autoLoginConfigured) && args?.checkLiveSession !== false) {
       session = await checkSaerSession();
+      cdpReachable = await isCdpUp();
     }
-
-    const autoLoginConfigured = hasAutoLoginCredentials();
     let hint = autoLoginConfigured
       ? "Dedicated Chrome (:9335) is not running yet. Calling any search tool will launch Chrome and auto-login via ~/.saer-mcp/.env."
       : "Dedicated Chrome (:9335) is not running. Run `npm run login` (or configure ~/.saer-mcp/.env) to sign into https://agent.saer.pk/.";
@@ -815,25 +862,169 @@ export class LocalCore implements Core {
     };
   }
 
-  async exportAlramlah(args: ExportAlramlahArgs): Promise<ExportAlramlahResult> {
-    const resolved = await this.resolveCandidatesByIds([args.packageId]);
-    const ranked = rankUmrahPackages(
-      resolved.candidates,
-      { limit: 1 },
-      PartyCompositionSchema.parse({}),
-      MarkupOptionsSchema.parse({
-        markupPkr: args.markupPkr ?? 0,
-        markupPercent: args.markupPercent ?? 0,
-      }),
-      resolved.portalMarkupUmrahPkr,
-    );
-    const pkg = ranked.matches[0];
-    if (!pkg) {
-      throw new Error(`Umrah package "${args.packageId}" not found in current board or flight expansion.`);
+  async exportAlramlah(args?: ExportAlramlahArgs): Promise<ExportAlramlahResult> {
+    const explicitIds = [
+      ...new Set([
+        ...(args?.optionIds ?? []),
+        ...(args?.packageIds ?? []),
+        ...(args?.optionId ? [args.optionId] : []),
+        ...(args?.packageId ? [args.packageId] : []),
+      ]),
+    ];
+
+    const packages: NormalizedUmrahOption[] = [];
+    const tickets: NormalizedGroupTicket[] = [];
+    let portalMarkupStrippedPkr: number | undefined;
+
+    if (explicitIds.length > 0) {
+      const resolved = await this.resolveCandidatesByIds(explicitIds);
+      const ranked = rankUmrahPackages(
+        resolved.candidates,
+        { limit: 0 },
+        PartyCompositionSchema.parse({}),
+        MarkupOptionsSchema.parse({
+          markupPkr: args?.markupPkr ?? 0,
+          markupPercent: args?.markupPercent ?? 0,
+        }),
+        resolved.portalMarkupUmrahPkr,
+      );
+      if (ranked.matches.length === 0) {
+        throw new Error(
+          `Umrah package(s) [${explicitIds.join(", ")}] not found in current board or flight expansion.`,
+        );
+      }
+      for (const m of ranked.matches) packages.push(m);
+      portalMarkupStrippedPkr = resolved.portalMarkupUmrahPkr;
+    } else if (args?.includePackages !== false) {
+      const mode =
+        args?.mode ?? (args?.landSearch ? "without_flight" : "all_flights");
+
+      if (mode === "all_flights" || mode === "both") {
+        const effectiveExpandAllRows =
+          args?.packageFilters?.expandAllRows ?? args?.expandAllRows;
+        const effectiveMaxFlightsToExpand =
+          args?.packageFilters?.maxFlightsToExpand ??
+          args?.maxFlightsToExpand ??
+          (effectiveExpandAllRows === true ? 0 : undefined);
+        const searchArgs: PackagesSearchArgs = {
+          ...(args ?? {}),
+          ...(args?.packageFilters ?? {}),
+          ...(effectiveExpandAllRows !== undefined
+            ? { expandAllRows: effectiveExpandAllRows }
+            : {}),
+          ...(effectiveMaxFlightsToExpand !== undefined
+            ? { maxFlightsToExpand: effectiveMaxFlightsToExpand }
+            : {}),
+          limit: args?.packageFilters?.limit ?? args?.limit ?? 0,
+        };
+        const res = await this.packagesSearch(searchArgs);
+        for (const m of res.matches) packages.push(m);
+        portalMarkupStrippedPkr = res.portalMarkupDetectedPkr;
+      }
+
+      if (mode === "without_flight" || mode === "both") {
+        const flatLandInput: LandPackagesSearchArgs | null =
+          args?.departureDate &&
+          args?.returnDate &&
+          args?.makkahNights !== undefined &&
+          args?.madinahNights !== undefined
+            ? {
+                landingCity:
+                  args.landingCity && /madinah|med/i.test(args.landingCity)
+                    ? "Madinah"
+                    : "Jeddah",
+                returnFromCity: args.returnFromCity ?? "Jeddah",
+                departureDate: args.departureDate,
+                returnDate: args.returnDate,
+                makkahNights: args.makkahNights,
+                madinahNights: args.madinahNights,
+                adults: args.adults ?? 2,
+                childrenWithBed: args.childrenWithBed ?? 0,
+                childrenWithoutBed: args.childrenWithoutBed ?? 0,
+                infants: args.infants ?? 0,
+                isSharing: args.isSharing ?? false,
+                rooms: args.rooms ?? 1,
+                roomTypes: args.roomTypes,
+                maxMakkahDistanceMeters: args.maxMakkahDistanceMeters,
+                distanceBandsMeters: args.distanceBandsMeters,
+                walkingOnly: args.walkingOnly,
+                makkahRoadQuery: args.makkahRoadQuery,
+                makkahHotelQuery: args.makkahHotelQuery,
+                excludeHotelQuery: args.excludeHotelQuery,
+                maxRetailPerAdultPkr: args.maxRetailPerAdultPkr,
+                markupPkr: args.markupPkr,
+                markupPercent: args.markupPercent,
+                limit: args.limit ?? 0,
+              }
+            : null;
+
+        const landArgs = args?.landSearch ?? flatLandInput;
+        if (mode === "without_flight" && !landArgs) {
+          throw new Error(
+            "When mode is 'without_flight', provide landSearch (landingCity, returnFromCity, departureDate, returnDate, makkahNights, madinahNights).",
+          );
+        }
+        if (landArgs) {
+          const landRes = await this.landPackagesSearch({
+            ...landArgs,
+            limit: landArgs.limit ?? args?.limit ?? 0,
+          });
+          for (const m of landRes.matches) packages.push(m);
+          if (portalMarkupStrippedPkr === undefined) {
+            portalMarkupStrippedPkr = landRes.portalMarkupDetectedPkr;
+          }
+        }
+      }
     }
+
+    if (args?.includeTickets === true || args?.ticketFilters !== undefined) {
+      const tixRes = await searchGroupTickets({
+        ...(args?.ticketFilters ?? {}),
+        limit: args?.ticketFilters?.limit ?? 0,
+        refresh: args?.ticketFilters?.refresh ?? args?.refresh,
+      });
+      for (const t of tixRes.matches) tickets.push(t);
+      if (portalMarkupStrippedPkr === undefined) {
+        portalMarkupStrippedPkr = tixRes.portalMarkupDetectedPkr;
+      }
+    }
+
+    let calculatorCatalog: AlRamlahVendorSyncCalculatorCatalogV2 | undefined;
+    if (args?.includeCalculatorCatalog === true) {
+      const hotelsMap = await getCachedOrLiveBoardHotels({ refresh: args.refresh });
+      calculatorCatalog = {
+        hotels: mapBoardHotelsToCalculatorCatalog(hotelsMap),
+      };
+    }
+
+    const payload = buildAlRamlahVendorSyncV2({
+      packages,
+      tickets,
+      portalMarkupStrippedPkr,
+      groupByFlightMatrix: args?.groupByFlightMatrix === true,
+      ...(calculatorCatalog ? { calculatorCatalog } : {}),
+    });
+
+    const totalHotelOptionsCount = payload.packages.reduce(
+      (sum, pkg) => sum + (pkg.hotelOptions?.length ?? 1),
+      0,
+    );
+
     return {
       exportedAtPkt: formatPktTimestamp(),
-      studioPayload: exportAlRamlahStudioJson(pkg),
+      packageCount: payload.packages.length,
+      totalHotelOptionsCount,
+      ticketCount: payload.tickets.length,
+      payload,
+    };
+  }
+
+  async pushAlramlah(args?: PushAlramlahArgs): Promise<PushAlramlahResult> {
+    const exported = await this.exportAlramlah(args);
+    const pushed = await pushAlRamlahVendorSync(exported.payload);
+    return {
+      ...pushed,
+      exportedAtPkt: exported.exportedAtPkt,
     };
   }
 }

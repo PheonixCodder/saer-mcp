@@ -8,6 +8,7 @@ import type {
   PackageVerifyPriceResult,
   PackagesCompareResult,
   PackagesSearchResult,
+  PushAlramlahResult,
   StatusResult,
 } from "./core.js";
 import type { PackageVsTicketAnalysis } from "./domain/land-cost.js";
@@ -66,4 +67,6 @@ export class RemoteCore implements Core {
     this.call<FormatQuoteResult>("formatQuote", args);
   exportAlramlah: Core["exportAlramlah"] = (args) =>
     this.call<ExportAlramlahResult>("exportAlramlah", args);
+  pushAlramlah: Core["pushAlramlah"] = (args) =>
+    this.call<PushAlramlahResult>("pushAlramlah", args);
 }

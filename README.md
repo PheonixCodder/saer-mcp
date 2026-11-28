@@ -86,7 +86,7 @@ npm run cli -- status
 
 ---
 
-## MCP Tool Surface (`13` Tools + `1` Resource)
+## MCP Tool Surface (`14` Tools + `1` Resource)
 
 | Tool / Resource | Purpose |
 | :--- | :--- |
@@ -102,7 +102,8 @@ npm run cli -- status
 | `saer_package_vs_ticket` | Evaluates Full Umrah Package vs Land Package + Group Ticket arbitrage |
 | `saer_package_export` | Triggers SAER.PK's non-destructive `Export` modal (`PDF` or `Image` ZIP) with custom margin and optional `hotelNames` checkbox selection |
 | `saer_format_quote` | Generates client-safe Al Ramlah Travels WhatsApp quotes (single `itemId` or 2–5 tiered `itemIds[]`, strictly wholesale-redacted) |
-| `saer_export_alramlah` | Exports normalized package JSON in `al-ramlah-studio/v1` format |
+| `saer_export_alramlah` | Exports normalized SAER.PK packages (`All flights` / `Without flight`) and Group Air Tickets in `al-ramlah-vendor-sync/v2` batch JSON (`trueNetPkr`, `flightGroupKey`) |
+| `saer_push_alramlah` | Pushes an `al-ramlah-vendor-sync/v2` batch payload via Bearer-authenticated `POST` to Al Ramlah Travels `/api/admin/vendor-sync` (`ALRAMLAH_SYNC_URL` / `ALRAMLAH_SYNC_TOKEN`) |
 | `saer://playbook` | MCP Resource with SAER.PK operational guidance, smart query patterns, and safety rules |
 
 ---

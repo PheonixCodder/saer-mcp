@@ -1,6 +1,6 @@
-# `saer-mcp` — Ratified Owner Decisions (`OD-01`–`OD-06`)
+# `saer-mcp` — Ratified Owner Decisions (`OD-01`–`OD-07`)
 
-**Ratified Date**: `2026-11-26` (Session 01 `/grill-me` Design Walkthrough + Approved Implementation Plan)
+**Ratified Date**: `2026-11-26` (Session 01 `/grill-me` Design Walkthrough + Session 02 `OD-07` Ratification)
 
 | ID | Decision Area | Ratified Choice | Governing Invariants & Specs |
 | :--- | :--- | :--- | :--- |
@@ -10,3 +10,4 @@
 | **`OD-04`** | **Pricing, Markup Guard & Family Math** | **Auto-Detect & Strip Portal Markup + Full Family/Ziyarat Math**: Always detect active SAER.PK `Profile > Markup` to expose true `saerNetPkr` alongside `portalDisplayPkr`, apply Al Ramlah `markupPkr`/`markupPercent` cleanly on top of `saerNetPkr` (zero double-markup), preserve `"On Request"`/`"Fare on request"`, and support `Adults`, `Children (with/without bed)`, `Infants`, and optional `Ziyarat`. | `CONST-DOM-01`, `CONST-DOM-02`, `Spec 0003`, `Spec 0004` |
 | **`OD-05`** | **Surfaces & Formatters** | **MCP Server (`:8789` / CDP `:9335`) + CLI + Al Ramlah Formatters + Native Export (No Custom Web UI in v1)**: Ship MCP server, terminal CLI, client-safe WhatsApp quote formatter (`CONST-SEC-03` wholesale stripped), `al-ramlah-travels` Studio v1 JSON export, and native SAER.PK `Export` (PDF/Image ZIP). | `CONST-SEC-03`, `CONST-SEC-05`, `Spec 0001`, `Spec 0005` |
 | **`OD-06`** | **Repository Layout, Skills & Ledger** | **Root-Level `Beta` CDD/SDD + Verbatim Prompt Ledger + 11 Skills**: Root TypeScript ESM layout (`services/` & `how-to-use/` gitignored), 9 ported `jsmastery-pro/skills` + 2 domain skills (`saer-portal-dom`, `prompt-ledger`), backfilled `PROMPT_LEDGER.md` from `P-001`, and deterministic 8-gate `scripts/verify-cdd.mjs`. | `CONST-SEC-04`, `CONST-CDD-01`, `Spec 0001` |
+| **`OD-07`** | **Agency-Internal B2B Sync vs. Client Redaction** | **Authenticated `al-ramlah-vendor-sync/v2` B2B Sync (`packages[]` + `tickets[]`)**: Client-facing `saer_format_quote` strictly strips 100% of wholesale net rates, portal markup internals, and supplier identifiers (`CONST-SEC-03`). Authenticated agency-internal B2B sync tools (`saer_export_alramlah` v2 & `saer_push_alramlah`) emit `al-ramlah-vendor-sync/v2` `trueNetPkr` (`packages[]` across `with_flight` 512-row matrices & `land_only`, plus `tickets[]` from group tickets) exclusively to Al Ramlah Travels' admin-gated `/api/admin/vendor-sync` endpoint (`ALRAMLAH_SYNC_URL` / `ALRAMLAH_SYNC_TOKEN`, never `saer.pk`). | `CONST-SEC-01`, `CONST-SEC-02`, `CONST-SEC-03`, `CONST-DOM-01`, `Spec 0011` |

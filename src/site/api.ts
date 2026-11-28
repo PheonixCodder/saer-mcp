@@ -69,6 +69,7 @@ export async function saerApiJson<T>(
           });
         };
 
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
         let res = await doFetch();
         if (res.status === 401) {
           const refreshRes = await fetch(`${baseUrl}/api/auth/refresh`, {
@@ -84,6 +85,16 @@ export async function saerApiJson<T>(
             }
             res = await doFetch();
           }
+        }
+
+        for (let attempt = 0; res.status === 429 && attempt < 3; attempt++) {
+          const retryHeader = Number(res.headers.get("retry-after"));
+          const waitMs =
+            Number.isFinite(retryHeader) && retryHeader > 0
+              ? Math.min(retryHeader * 1000, 8000)
+              : (attempt + 1) * 2000;
+          await sleep(waitMs);
+          res = await doFetch();
         }
 
         const text = await res.text();
@@ -113,7 +124,7 @@ export async function saerApiJson<T>(
 
 /**
  * Fetches multiple read-only SAER.PK API paths in a single browser lock + single session check
- * with bounded in-browser concurrency (6 at a time), cutting 40-flight 512-row expansion from minutes to ~3s.
+ * with a bounded in-browser worker pool (default 6, up to 10 for full-board 285+ flight scans).
  */
 export async function saerApiJsonBatch<T>(
   apiPaths: string[],
@@ -147,25 +158,51 @@ export async function saerApiJsonBatch<T>(
         const headers: Record<string, string> = token
           ? { Authorization: `Bearer ${token}` }
           : {};
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
         const out: (string | null)[] = new Array(paths.length).fill(null);
+        let nextIndex = 0;
+        let globalCooldownUntil = 0;
+        const workerCount = Math.min(batchSize, paths.length);
 
-        for (let i = 0; i < paths.length; i += batchSize) {
-          const slice = paths.slice(i, i + batchSize);
-          const chunk = await Promise.all(
-            slice.map(async (p) => {
-              try {
-                const res = await fetch(`${baseUrl}${p}`, { headers });
-                if (!res.ok) return null;
-                return await res.text();
-              } catch {
-                return null;
+        const runWorker = async () => {
+          while (nextIndex < paths.length) {
+            const idx = nextIndex++;
+            const p = paths[idx];
+            if (!p) continue;
+            try {
+              const waitBefore = globalCooldownUntil - Date.now();
+              if (waitBefore > 0) await sleep(waitBefore);
+
+              let res = await fetch(`${baseUrl}${p}`, { headers });
+              for (let attempt = 0; res.status === 429 && attempt < 6; attempt++) {
+                const retryHeader = Number(res.headers.get("retry-after"));
+                const baseWait =
+                  Number.isFinite(retryHeader) && retryHeader > 0
+                    ? Math.min(retryHeader * 1000, 15000)
+                    : (attempt + 1) * 2500;
+                globalCooldownUntil = Math.max(
+                  globalCooldownUntil,
+                  Date.now() + baseWait,
+                );
+                const jitter = Math.floor(Math.random() * 400);
+                await sleep(Math.max(baseWait, globalCooldownUntil - Date.now()) + jitter);
+                res = await fetch(`${baseUrl}${p}`, { headers });
               }
-            }),
-          );
-          for (let j = 0; j < chunk.length; j++) {
-            out[i + j] = chunk[j] ?? null;
+              if (!res.ok) {
+                out[idx] = null;
+                continue;
+              }
+              out[idx] = await res.text();
+              if (paths.length > 30) {
+                await sleep(80);
+              }
+            } catch {
+              out[idx] = null;
+            }
           }
-        }
+        };
+
+        await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
         return out;
       },
       { baseUrl: SAER_API_BASE, paths: apiPaths, batchSize: Math.max(1, concurrency) },
