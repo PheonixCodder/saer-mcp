@@ -1,13 +1,20 @@
 import { z } from "zod";
 import { SAER_TICKETS_URL } from "../chrome.js";
 import {
+  extractAirlineIataFromFlightNumber,
+  extractHhMm,
   matchesAirlineQuery,
   matchesDirectionalSector,
+  normalizeAirlineCode,
   normalizeCityCode,
+  normalizeFlightNumber,
+  normalizeIsoDate,
 } from "../domain/aliases.js";
+import { isSaerRawAlreadyNet } from "../domain/pricing.js";
+import { logger } from "../logger.js";
 import { formatPktTimestamp } from "../platform.js";
 import { saerApiJson } from "./api.js";
-import { getActivePortalMarkup } from "./packages.js";
+import { readPortalMarkupSafely } from "./packages.js";
 
 const RawTicketTripLegSchema = z
   .object({
@@ -115,6 +122,7 @@ export interface NormalizedGroupTicket {
   saerChildNetPkr: number | null;
   retailAdultPkr: number | null;
   retailChildPkr: number | null;
+  retailInfantPkr?: number | null;
   infantFareStatus: "on_request" | "priced";
   infantNetPkr: number | null;
   portalMarkupDetectedPkr: number;
@@ -136,6 +144,7 @@ export interface TicketFilterCriteria {
   maxRetailAdultPkr?: number;
   minRetailAdultPkr?: number;
   mealOnly?: boolean;
+  includeZeroSeats?: boolean;
   adults?: number;
   children?: number;
   infants?: number;
@@ -144,6 +153,7 @@ export interface TicketFilterCriteria {
   minMarginPkr?: number;
   limit?: number;
   refresh?: boolean;
+  refreshMarkup?: boolean;
 }
 
 export interface TicketNearMiss {
@@ -161,6 +171,7 @@ export interface TicketsSearchOutput {
   cacheHit: boolean;
   cacheAgeSeconds: number;
   portalMarkupDetectedPkr: number;
+  ticketsComplete: boolean;
   sourceUrl: string;
   totalEvaluated: number;
   matchedCount: number;
@@ -169,47 +180,77 @@ export interface TicketsSearchOutput {
 }
 
 const CACHE_TTL_MS = 180_000;
+const TICKET_PAGE_SIZE = 1000;
+const MAX_TICKET_PAGES = 20;
+
 let ticketsCache: {
   fetchedAtMs: number;
   fetchedAtPkt: string;
   portalMarkupPkr: number;
+  ticketsComplete: boolean;
   records: z.infer<typeof RawTicketRecordSchema>[];
 } | null = null;
 
-function extractHhMm(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const iso = raw.match(/[T\s](\d{2}:\d{2})(?::\d{2})?/);
-  if (iso?.[1]) return iso[1];
-  const bare = raw.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
-  return bare?.[1] && bare[2] ? `${bare[1].padStart(2, "0")}:${bare[2]}` : null;
+export function clearTicketsCacheForTests(): void {
+  ticketsCache = null;
 }
 
-function normalizeTicketIsoDate(raw: string | null | undefined): string {
-  if (!raw) return "";
-  const trimmed = raw.trim();
-  const isoPrefix = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (isoPrefix?.[1]) return isoPrefix[1];
-  const dmy = trimmed.match(/^(\d{2})-(\d{2})-(\d{4})$/);
-  if (dmy?.[1] && dmy[2] && dmy[3]) {
-    return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+function firstPositiveNumber(...values: (number | null | undefined)[]): number | null {
+  for (const v of values) {
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+      return Math.round(v);
+    }
   }
-  return "";
+  return null;
+}
+
+function computeTicketInfantRetailPkr(
+  infantNetPkr: number | null,
+  markupPkr: number,
+  markupPercent: number,
+): number | null {
+  if (infantNetPkr === null || infantNetPkr <= 0) return null;
+  if (markupPercent > 0) {
+    const bump = Math.max(2_500, Math.round((infantNetPkr * markupPercent) / 100));
+    return Math.round(infantNetPkr + bump);
+  }
+  const bump = Math.max(2_500, Math.round(markupPkr * 0.25));
+  return Math.round(infantNetPkr + bump);
+}
+
+function combineTripLegBaggage(
+  leg: z.infer<typeof RawTicketTripLegSchema> | null | undefined,
+): string | null {
+  if (!leg) return null;
+  if (leg.baggage_weight && leg.baggage_weight.trim()) {
+    return leg.baggage_weight.trim();
+  }
+  const checked = leg.baggage_checked?.trim() ?? "";
+  const hand = leg.baggage_hand?.trim() ?? "";
+  if (checked && hand) return `${checked} + ${hand} Hand Carry`;
+  return checked || hand || null;
 }
 
 function normalizeBaggageString(
   baggage: string | string[] | null | undefined,
-  fallbackWeight: string | null | undefined,
+  fallbackOutbound: string | null | undefined,
+  fallbackReturn?: string | null | undefined,
 ): string | null {
+  let outBag: string | null = null;
   if (Array.isArray(baggage)) {
     const cleaned = [...new Set(baggage.map((b) => b.trim()).filter(Boolean))];
-    if (cleaned.length > 0) return cleaned.join(" / ");
+    if (cleaned.length > 0) outBag = cleaned.join(" / ");
   } else if (typeof baggage === "string" && baggage.trim().length > 0) {
-    return baggage.trim();
+    outBag = baggage.trim();
   }
-  if (fallbackWeight && fallbackWeight.trim().length > 0) {
-    return fallbackWeight.trim();
+  if (!outBag && fallbackOutbound && fallbackOutbound.trim().length > 0) {
+    outBag = fallbackOutbound.trim();
   }
-  return null;
+  const retBag = fallbackReturn?.trim() ?? "";
+  if (outBag && retBag && outBag.toLowerCase() !== retBag.toLowerCase() && !outBag.includes(retBag)) {
+    return `Out: ${outBag} · Ret: ${retBag}`;
+  }
+  return outBag || (retBag || null);
 }
 
 function computeTripDays(dep: string, ret: string | null): number | null {
@@ -235,6 +276,10 @@ export function filterAndRankGroupTickets(
   const billableSeats = adults + children;
   const markupPkr = Math.round(criteria.markupPkr ?? 0);
   const markupPercent = criteria.markupPercent ?? 0;
+  const rawAlreadyNet = isSaerRawAlreadyNet();
+  const effectivePortalStrip = rawAlreadyNet
+    ? 0
+    : Math.max(0, Math.round(portalMarkupPkr));
 
   const matches: NormalizedGroupTicket[] = [];
   const nearMisses: TicketNearMiss[] = [];
@@ -250,11 +295,14 @@ export function filterAndRankGroupTickets(
       `${r.group_cat ?? ""} ${r.trip_type ?? ""}`,
     );
 
-    const sectorNameParts = (r.sector_name ?? "")
+    const cleanedSectorName = (r.sector_name ?? "").replace(/\([^)]*\)/g, " ").trim();
+    const cleanedSector = (r.sector ?? "").replace(/\([^)]*\)/g, " ").trim();
+
+    const sectorNameParts = cleanedSectorName
       .split(/[-–/\s]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    const sectorParts = (r.sector ?? "")
+    const sectorParts = cleanedSector
       .split(/[-–/\s]+/)
       .map((s) => s.trim())
       .filter(Boolean);
@@ -277,8 +325,8 @@ export function filterAndRankGroupTickets(
     const originCode = normalizeCityCode(rawOrigin);
     const destinationCode = normalizeCityCode(rawDest);
     const sector =
-      (r.sector_name && r.sector_name.trim()) ||
-      r.sector ||
+      (cleanedSectorName && cleanedSectorName.trim()) ||
+      cleanedSector ||
       (originCode && destinationCode ? `${originCode}-${destinationCode}` : "UNKNOWN");
 
     const airline =
@@ -286,16 +334,24 @@ export function filterAndRankGroupTickets(
       r.airline ??
       depTrip?.airline ??
       "Unknown Airline";
-    const flightOut =
+    const rawFlightOut =
       r.flight_number ??
       depTrip?.flight_number ??
       legs[0]?.flight_number ??
       r.all_flights?.[0] ??
       "";
-    const inferredIata = flightOut.match(/^([A-Z0-9]{2})\b/i)?.[1]?.toUpperCase() ?? "";
-    const airlineCode = r.airline_code || inferredIata;
+    const inferredIata = extractAirlineIataFromFlightNumber(rawFlightOut);
+    const normCode = normalizeAirlineCode(r.airline_code);
+    const airlineCode =
+      (/^[A-Z0-9]{2,3}$/.test(normCode) ? normCode : "") ||
+      inferredIata ||
+      (() => {
+        const fromName = normalizeAirlineCode(airline);
+        return /^[A-Z0-9]{2,3}$/.test(fromName) ? fromName : "";
+      })();
+    const flightOut = normalizeFlightNumber(rawFlightOut, airlineCode, airline);
 
-    const departureDate = normalizeTicketIsoDate(
+    const departureDate = normalizeIsoDate(
       r.departure_date ??
         r.departure_datetime ??
         depTrip?.departure_datetime ??
@@ -306,7 +362,7 @@ export function filterAndRankGroupTickets(
       !isExplicitOneWay && legs.length >= 2 ? legs[legs.length - 1] : null;
     const rawReturnDate = isExplicitOneWay
       ? ""
-      : normalizeTicketIsoDate(
+      : normalizeIsoDate(
           r.return_date ??
             r.return_datetime ??
             retTrip?.departure_datetime ??
@@ -318,7 +374,7 @@ export function filterAndRankGroupTickets(
         ? rawReturnDate
         : null;
 
-    const flightReturn = isExplicitOneWay
+    const rawFlightReturn = isExplicitOneWay
       ? null
       : (r.return_flight_number ??
         retTrip?.flight_number ??
@@ -327,27 +383,44 @@ export function filterAndRankGroupTickets(
           ? r.all_flights[r.all_flights.length - 1]
           : null) ??
         null);
+    const flightReturn = rawFlightReturn
+      ? normalizeFlightNumber(rawFlightReturn, airlineCode, airline)
+      : null;
 
     const tripDays =
       r.trip_days ??
       (r.days && r.days > 0 ? r.days : null) ??
       computeTripDays(departureDate, returnDate);
-    const seatsAvailable = r.available_seats ?? r.seats ?? 0;
+    const seatsAvailable = Math.max(0, Math.round(r.available_seats ?? r.seats ?? 0));
 
-    // SAER.PK `/api/flights/agency` returns raw wholesale net PKR (`adult_selling` / `adult_fare`);
-    // `portalMarkupPkr` (`group_tickets`) is recorded for observability without double-stripping.
-    const rawAdult =
-      r.adult_fare ?? r.adult_selling ?? r.adult_price ?? r.price ?? null;
+    // E-070: Use firstPositiveNumber so 0 never blocks a valid fallback selling/price field;
+    // keep missing/0 child_fare strictly null ("On Request") instead of copying adult_fare!
+    const rawAdult = firstPositiveNumber(
+      r.adult_fare,
+      r.adult_selling,
+      r.adult_price,
+      r.price,
+    );
     const saerAdultNetPkr =
-      rawAdult !== null && rawAdult > 0 ? Math.round(rawAdult) : null;
+      rawAdult !== null
+        ? Math.max(1, rawAdult - effectivePortalStrip)
+        : null;
 
-    const rawChild = r.child_fare ?? r.child_selling ?? r.child_price ?? null;
+    const rawChild = firstPositiveNumber(
+      r.child_fare,
+      r.child_selling,
+      r.child_price,
+    );
     const saerChildNetPkr =
-      rawChild !== null && rawChild > 0 ? Math.round(rawChild) : saerAdultNetPkr;
+      rawChild !== null
+        ? Math.max(1, rawChild - effectivePortalStrip)
+        : null;
 
-    const rawInfant = r.infant_fare ?? r.infant_selling ?? r.infant_price ?? null;
-    const infantNetPkr =
-      rawInfant !== null && rawInfant > 0 ? Math.round(rawInfant) : null;
+    const infantNetPkr = firstPositiveNumber(
+      r.infant_fare,
+      r.infant_selling,
+      r.infant_price,
+    );
 
     const marginAdult =
       saerAdultNetPkr !== null
@@ -366,6 +439,12 @@ export function filterAndRankGroupTickets(
       saerChildNetPkr !== null && marginChild !== null
         ? saerChildNetPkr + marginChild
         : null;
+
+    const retailInfantPkr = computeTicketInfantRetailPkr(
+      infantNetPkr,
+      markupPkr,
+      markupPercent,
+    );
 
     const mealIncluded =
       typeof r.meal === "boolean"
@@ -401,11 +480,15 @@ export function filterAndRankGroupTickets(
     ) {
       continue;
     }
-    if (criteria.departureDateFrom && departureDate && departureDate < criteria.departureDateFrom) {
-      continue;
+    if (criteria.departureDateFrom) {
+      if (!departureDate || departureDate < criteria.departureDateFrom) {
+        continue;
+      }
     }
-    if (criteria.departureDateTo && departureDate && departureDate > criteria.departureDateTo) {
-      continue;
+    if (criteria.departureDateTo) {
+      if (!departureDate || departureDate > criteria.departureDateTo) {
+        continue;
+      }
     }
     if (
       criteria.minTripDays !== undefined &&
@@ -425,7 +508,7 @@ export function filterAndRankGroupTickets(
 
     // Soft/diagnostic checks
     const reasons: string[] = [];
-    if (seatsAvailable < billableSeats) {
+    if (!criteria.includeZeroSeats && seatsAvailable < billableSeats) {
       reasons.push(`Only ${seatsAvailable} seat(s) left; need ${billableSeats}`);
     }
     if (
@@ -472,12 +555,12 @@ export function filterAndRankGroupTickets(
     }
 
     const familyTotalNetPkr =
-      saerAdultNetPkr !== null && saerChildNetPkr !== null
-        ? adults * saerAdultNetPkr + children * saerChildNetPkr
+      saerAdultNetPkr !== null && (children === 0 || saerChildNetPkr !== null)
+        ? adults * saerAdultNetPkr + children * (saerChildNetPkr ?? 0)
         : null;
     const familyTotalRetailPkr =
-      retailAdultPkr !== null && retailChildPkr !== null
-        ? adults * retailAdultPkr + children * retailChildPkr
+      retailAdultPkr !== null && (children === 0 || retailChildPkr !== null)
+        ? adults * retailAdultPkr + children * (retailChildPkr ?? 0)
         : null;
     const familyTotalMarginPkr =
       familyTotalNetPkr !== null && familyTotalRetailPkr !== null
@@ -516,7 +599,8 @@ export function filterAndRankGroupTickets(
       tripDays,
       baggage: normalizeBaggageString(
         r.baggage,
-        r.baggage_weight ?? depTrip?.baggage_weight,
+        r.baggage_weight ?? combineTripLegBaggage(depTrip) ?? legs[0]?.baggage,
+        isExplicitOneWay ? null : (combineTripLegBaggage(retTrip) ?? returnLeg?.baggage),
       ),
       mealIncluded,
       seatsAvailable,
@@ -525,6 +609,7 @@ export function filterAndRankGroupTickets(
       saerChildNetPkr,
       retailAdultPkr,
       retailChildPkr,
+      retailInfantPkr,
       infantFareStatus: infantNetPkr !== null ? "priced" : "on_request",
       infantNetPkr,
       portalMarkupDetectedPkr: portalMarkupPkr,
@@ -550,30 +635,68 @@ export function filterAndRankGroupTickets(
   };
 }
 
-async function fetchRemainingPaginatedTickets(
-  initialRecords: z.infer<typeof RawTicketRecordSchema>[],
-): Promise<z.infer<typeof RawTicketRecordSchema>[]> {
+function parseTicketArrayEnvelope(
+  raw: unknown,
+  apiPath: string,
+): z.infer<typeof RawTicketRecordSchema>[] {
+  if (!Array.isArray(raw)) {
+    throw new Error(
+      `SAER.PK ${apiPath} returned unexpected non-array envelope (type=${typeof raw}).`,
+    );
+  }
+  const parsedRows: z.infer<typeof RawTicketRecordSchema>[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const res = RawTicketRecordSchema.safeParse(raw[i]);
+    if (res.success) {
+      parsedRows.push(res.data);
+    } else {
+      logger.warn("Skipped malformed SAER ticket record", {
+        apiPath,
+        index: i,
+        issue: res.error.issues[0]?.message ?? "invalid ticket record",
+      });
+    }
+  }
+  return parsedRows;
+}
+
+/**
+ * Fetches all agency group tickets cleanly via `limit=1000&offset=0` pagination (`E-068`).
+ * Never probes `limit=10000`, rejects non-array envelopes, and ALWAYS rethrows page-2+ errors
+ * so partial pages can never trigger downstream ticket reconciliation closures.
+ */
+async function fetchAllAgencyTicketRecords(): Promise<{
+  records: z.infer<typeof RawTicketRecordSchema>[];
+  ticketsComplete: boolean;
+}> {
+  const firstPath = `/api/flights/agency?limit=${TICKET_PAGE_SIZE}&offset=0&landing=0`;
+  const firstRaw = await saerApiJson<unknown>(firstPath);
+  const firstBatch = parseTicketArrayEnvelope(firstRaw, firstPath);
+
+  if (firstBatch.length < TICKET_PAGE_SIZE) {
+    return { records: firstBatch, ticketsComplete: true };
+  }
+
   const seen = new Set<string>();
-  initialRecords.forEach((rec, idx) => {
+  firstBatch.forEach((rec, idx) => {
     const key = String(rec.id ?? rec._id ?? `idx-${idx}`);
     seen.add(key);
   });
 
-  const all = [...initialRecords];
-  for (let page = 1; page < 20; page++) {
-    const offset = page * 1000;
-    let rawPage: unknown;
-    try {
-      rawPage = await saerApiJson<unknown>(
-        `/api/flights/agency?limit=1000&offset=${offset}&landing=0`,
-      );
-    } catch {
+  const all = [...firstBatch];
+  let ticketsComplete = false;
+
+  for (let page = 1; page < MAX_TICKET_PAGES; page++) {
+    const offset = page * TICKET_PAGE_SIZE;
+    const pagePath = `/api/flights/agency?limit=${TICKET_PAGE_SIZE}&offset=${offset}&landing=0`;
+    // Intentionally NO try/catch: page 2+ failures MUST propagate (E-068)
+    const rawPage = await saerApiJson<unknown>(pagePath);
+    const batch = parseTicketArrayEnvelope(rawPage, pagePath);
+
+    if (batch.length === 0) {
+      ticketsComplete = true;
       break;
     }
-    const batch = z
-      .array(RawTicketRecordSchema)
-      .parse(Array.isArray(rawPage) ? rawPage : []);
-    if (batch.length === 0) break;
 
     let added = 0;
     for (const rec of batch) {
@@ -583,39 +706,14 @@ async function fetchRemainingPaginatedTickets(
       all.push(rec);
       added++;
     }
-    if (added === 0 || batch.length < 1000) break;
-  }
-  return all;
-}
 
-async function fetchAllAgencyTicketRecords(): Promise<
-  z.infer<typeof RawTicketRecordSchema>[]
-> {
-  try {
-    const raw = await saerApiJson<unknown>(
-      "/api/flights/agency?limit=10000&landing=0",
-    );
-    const list = Array.isArray(raw) ? raw : [];
-    const firstBatch = z.array(RawTicketRecordSchema).parse(list);
-    if (firstBatch.length === 1000) {
-      return await fetchRemainingPaginatedTickets(firstBatch);
+    if (added === 0 || batch.length < TICKET_PAGE_SIZE) {
+      ticketsComplete = true;
+      break;
     }
-    return firstBatch;
-  } catch (err: unknown) {
-    const isValidationError =
-      err instanceof Error && /HTTP (?:400|422)\b/.test(err.message);
-    if (!isValidationError) throw err;
-
-    const raw = await saerApiJson<unknown>(
-      "/api/flights/agency?limit=1000&landing=0",
-    );
-    const list = Array.isArray(raw) ? raw : [];
-    const firstBatch = z.array(RawTicketRecordSchema).parse(list);
-    if (firstBatch.length < 1000) {
-      return firstBatch;
-    }
-    return await fetchRemainingPaginatedTickets(firstBatch);
   }
+
+  return { records: all, ticketsComplete };
 }
 
 export async function searchGroupTickets(
@@ -626,6 +724,7 @@ export async function searchGroupTickets(
   let cacheAgeSeconds = 0;
   let fetchedAtPkt = formatPktTimestamp();
   let portalMarkupPkr = 0;
+  let ticketsComplete = true;
   let records: z.infer<typeof RawTicketRecordSchema>[] = [];
 
   if (
@@ -637,21 +736,24 @@ export async function searchGroupTickets(
     cacheAgeSeconds = Math.round((now - ticketsCache.fetchedAtMs) / 1000);
     fetchedAtPkt = ticketsCache.fetchedAtPkt;
     portalMarkupPkr = ticketsCache.portalMarkupPkr;
+    ticketsComplete = ticketsCache.ticketsComplete;
     records = ticketsCache.records;
   } else {
-    const [fetchedRecords, markup] = await Promise.all([
-      fetchAllAgencyTicketRecords(),
-      getActivePortalMarkup().catch(() => ({ umrah: 0, groupTickets: 0, flights: 0 })),
-    ]);
-    records = fetchedRecords;
+    const markup = await readPortalMarkupSafely({
+      refresh: criteria.refreshMarkup ?? criteria.refresh,
+    });
+    const fetched = await fetchAllAgencyTicketRecords();
+    records = fetched.records;
+    ticketsComplete = fetched.ticketsComplete;
     portalMarkupPkr = markup.groupTickets;
     fetchedAtPkt = formatPktTimestamp();
 
-    if (records.length > 0) {
+    if (records.length > 0 && ticketsComplete) {
       ticketsCache = {
         fetchedAtMs: now,
         fetchedAtPkt,
         portalMarkupPkr,
+        ticketsComplete,
         records,
       };
     }
@@ -663,6 +765,7 @@ export async function searchGroupTickets(
     cacheHit,
     cacheAgeSeconds,
     portalMarkupDetectedPkr: portalMarkupPkr,
+    ticketsComplete,
     sourceUrl: SAER_TICKETS_URL,
     ...ranked,
   };

@@ -1,7 +1,8 @@
-import { LocalCore } from "./core.js";
+import { LocalCore, type Core } from "./core.js";
 import type { RoomType } from "./domain/pricing.js";
 import { logger } from "./logger.js";
-import { DEFAULT_PORT } from "./server.js";
+import { RemoteCore } from "./remote.js";
+import { DEFAULT_PORT, startCoordinatorServer } from "./server.js";
 
 function getFlag(args: string[], name: string): string | undefined {
   const idx = args.indexOf(`--${name}`);
@@ -14,10 +15,19 @@ function hasFlag(args: string[], name: string): boolean {
 
 async function main(): Promise<void> {
   const [, , cmd = "status", ...rest] = process.argv;
-  const core = new LocalCore(DEFAULT_PORT);
+  const localCore = new LocalCore(DEFAULT_PORT);
+  const coord = await startCoordinatorServer(localCore, { port: DEFAULT_PORT });
+  if (coord.role === "none") {
+    throw new Error(
+      `Port ${coord.port} is already occupied by an unresponsive or non-saer-mcp process; refusing uncoordinated CLI execution.`,
+    );
+  }
+  const core: Core =
+    coord.role === "client" ? new RemoteCore(coord.port) : localCore;
 
   let output: unknown;
-  switch (cmd) {
+  try {
+    switch (cmd) {
     case "status":
       output = await core.status({ includePlaybook: false });
       break;
@@ -104,6 +114,9 @@ async function main(): Promise<void> {
       throw new Error(
         `Unknown command "${cmd}". Usage: npm run cli -- status | inventory | packages | land | tickets | vs-ticket`,
       );
+    }
+  } finally {
+    await coord.close();
   }
 
   process.stderr.write(`${JSON.stringify(output, null, 2)}\n`);

@@ -14,7 +14,7 @@ export const SAER_PLAYBOOK = `# saer-mcp Operational Playbook (Al Ramlah Travels
 - **Land Packages (\`saer_land_packages_search\`)**: Custom \`Jeddah\`/\`Madinah\` arrival/departure, dates, and Makkah/Madinah night splits.
 - **Live Price Verification (\`saer_package_verify_price\`)**: Read-only checkout price check before quoting high-value or mixed-room families.
 - **Multi-Option WhatsApp Quotes (\`saer_format_quote\`)**: Pass \`itemIds: [id1, id2, id3]\` to send 2–5 tiered options in one client-safe message.
-- **Agency-Internal Vendor Sync (\`saer_export_alramlah\` / \`saer_push_alramlah\`)**: Batch-exports \`al-ramlah-vendor-sync/v2\` (\`packages[]\` + \`tickets[]\` with normalized \`trueNetPkr\` and \`flightGroupKey\`) and pushes strictly to Al Ramlah Travels' allowlisted \`/api/admin/vendor-sync\` endpoint (\`OD-07\`).
+- **Agency-Internal Vendor Sync (\`saer_export_alramlah\` / \`saer_push_alramlah\`)**: Batch-exports \`al-ramlah-vendor-sync/v2\` (\`packages[]\` + \`tickets[]\` with normalized \`trueNetPkr\` and \`flightGroupKey\`) and pushes strictly to Al Ramlah Travels' allowlisted \`/api/admin/vendor-sync\` endpoint (\`OD-07\`). Deep expansion enforces \`concurrency = 1\` human-jittered pacing capped at \`maxFlightsToExpand <= 15\` (\`default 5\`) or targeted \`flightIds\` (\`max 15\`), with a persistent 60-minute anti-ban cooldown lock on \`429/403/5xx/challenge\` (\`CONST-SYNC-02\`).
 
 ## 3. Strictly Read-Only Safety Boundary (\`CONST-SEC-01\`)
 - NEVER attempt to book, hold seats, place an order, click \`Send to desk\`, cancel a booking, add a deposit/bank account, or edit \`Profile\` settings on \`agent.saer.pk\`.

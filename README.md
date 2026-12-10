@@ -2,7 +2,7 @@
 
 A local TypeScript ESM **Model Context Protocol (MCP)** server and terminal CLI for **Al Ramlah Travels (`سفريات الرملة`)** that automates strictly **read-only** Umrah package and Group Air Ticket discovery on the **SAER.PK B2B Agent Portal (`https://agent.saer.pk`)** over a dedicated Google Chrome CDP session.
 
-Instead of manually clicking through 260+ flight cards and 512 hotel combinations per flight, `saer-mcp` queries SAER.PK's authenticated read-only JSON endpoints directly inside your dedicated Chrome tab—scanning **27,000+ live packages in ~8 seconds** with full portal-markup stripping, progressive Haram distance banding, Haramain family & Ziyarat pricing, DIY vs Full-Package arbitrage, native white-label PDF/Image exports, and wholesale-redacted Al Ramlah Travels WhatsApp quotes.
+Instead of manually clicking through 260+ flight cards and 512 hotel combinations per flight, `saer-mcp` queries SAER.PK's authenticated read-only JSON endpoints sequentially (`concurrency = 1` with human-jittered pacing and a persistent 60-minute anti-ban circuit breaker) inside your dedicated Chrome tab—hydrating capped flight batches (`maxFlightsToExpand <= 15` or targeted `flightIds`) with full portal-markup stripping, progressive Haram distance banding, Haramain family & Ziyarat pricing, DIY vs Full-Package arbitrage, native white-label PDF/Image exports, and wholesale-redacted Al Ramlah Travels WhatsApp quotes.
 
 ---
 
@@ -36,7 +36,7 @@ flowchart LR
 
 ## Key Capabilities
 
-- **Automatic 512-Row Deep Expansion (`saerApiJsonBatch`)**: Solves SAER.PK's 3-row board truncation trap by pre-filtering eligible flights and batch-expanding all ~512 hotel combinations per flight in parallel inside Chrome (`180s` per-flight cache).
+- **Bounded 512-Row Deep Expansion (`saerApiJsonBatch`, `concurrency = 1`)**: Solves SAER.PK's 3-row board truncation trap by pre-filtering eligible flights (or targeted `flightIds`, max `15`) and sequentially expanding all ~512 hotel combinations per flight with `180s` per-flight cache, `8–14s` human jitter, and an immediate 60-minute `~/.saer-mcp/cooldown.json` circuit breaker on `429/403/5xx` or CAPTCHA/2FA challenges.
 - **Full SAER.PK Inventory Coverage**:
   - **Full Umrah Packages (`All flights`)**: Exact 3-leg/4-leg route patterns (`LHE-JED-LHE` rejects open-jaw `MED→LHE`), progressive Haram distance bands (`<=500m`, `501–600m`, `601–800m`), `walkingOnly` (`shuttle === false`), Makkah/Madinah road aliases (`Ibrahim Al Khalil`, `King Fahd`, `Azizia`, `Markaziah`), hotel stars (`1 STAR`–`5 STAR`, `ECONOMY PLUS`), directional `OB`/`IB` checked baggage + `2 PC` detection, 40-Salah night counts, departure weekdays, infant-priced filter, flight grouping (`groupByFlight: true`), and uncapped results (`limit: 0`).
   - **Land Packages (`Without flight`)**: Custom `Jeddah` / `Madinah` entry & exit, exact flight dates, custom Makkah/Madinah night splits, and guest/room counts.
@@ -159,6 +159,7 @@ Full registry in [docs/CONSTITUTION.md](docs/CONSTITUTION.md):
 - **`CONST-SEC-02` (Zero Credential / Token Leakage)**: Optional credentials live strictly outside Git (`~/.saer-mcp/.env`). [src/logger.ts](src/logger.ts) redacts emails, passwords, tokens, JWTs, OTPs, and session cookies and writes exclusively to `stderr` (keeping `stdout` 100% clean for MCP JSON-RPC).
 - **`CONST-SEC-03` (Wholesale & Supplier Redaction)**: Client-facing WhatsApp quotes strip 100% of `saerNetPkr`, portal markup internals, and `saer.pk` / `Saer Karo` branding, verified in [tests/security/quote-redaction.test.ts](tests/security/quote-redaction.test.ts).
 - **`CONST-SEC-04` (Strict TypeScript + Zod)**: `0` `any`, `@ts-ignore`, `@ts-expect-error`, or `eslint-disable`; 100% Zod validation at every entrypoint and parser.
+- **`CONST-SEC-06` (Anti-Ban Pacing & 60-Minute Circuit Breaker)**: Strict `concurrency = 1` sequential execution (`0` parallel API workers or `Promise.all` portal bursts), `4–8s` standard API jitter and `8–14s` deep `?flight=` jitter, bounded `maxFlightsToExpand` (`1..15`, default `5`, `0` banned) + `flightIds` (`max 15`), zero `429/403/5xx` retries, and persistent `~/.saer-mcp/cooldown.json` lock verified in [tests/pacing.test.ts](tests/pacing.test.ts).
 
 ---
 

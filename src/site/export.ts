@@ -3,6 +3,11 @@ import { join } from "node:path";
 import { getSaerPage, SAER_UMRAH_URL, withBrowserPageLock } from "../chrome.js";
 import { logger } from "../logger.js";
 import { OUTPUT_ROOT, formatPktTimestamp } from "../platform.js";
+import {
+  assertSaerCircuitClosed,
+  markSaerRequestCompleted,
+  waitForSaerPacingSlot,
+} from "./pacing.js";
 import { inspectSessionOnPage } from "./session.js";
 
 export interface PackageExportInput {
@@ -30,11 +35,14 @@ export interface PackageExportResult {
 export async function exportSaerCustomerSheet(
   input: PackageExportInput,
 ): Promise<PackageExportResult> {
+  assertSaerCircuitClosed();
   mkdirSync(OUTPUT_ROOT, { recursive: true });
 
   return withBrowserPageLock(async () => {
+    assertSaerCircuitClosed();
     const page = await getSaerPage(SAER_UMRAH_URL);
-    const session = await inspectSessionOnPage(page);
+    const session = await inspectSessionOnPage(page, { fetchApiMeta: false });
+    assertSaerCircuitClosed();
     if (!session.signedIn) {
       throw new Error(
         "SAER.PK session is not active. Run `npm run login` and complete 2FA sign-in first.",
@@ -42,10 +50,15 @@ export async function exportSaerCustomerSheet(
     }
 
     if (!/\/umrah-packages/i.test(page.url())) {
-      await page.goto(SAER_UMRAH_URL, {
-        waitUntil: "networkidle",
-        timeout: 30_000,
-      });
+      await waitForSaerPacingSlot("standard");
+      try {
+        await page.goto(SAER_UMRAH_URL, {
+          waitUntil: "networkidle",
+          timeout: 30_000,
+        });
+      } finally {
+        markSaerRequestCompleted();
+      }
     }
 
     // Optional selective hotel row ticking ("tick packages to export them")
@@ -102,10 +115,17 @@ export async function exportSaerCustomerSheet(
       );
     }
 
-    const [download] = await Promise.all([
-      page.waitForEvent("download", { timeout: 30_000 }),
-      formatBtn.click(),
-    ]);
+    assertSaerCircuitClosed();
+    await waitForSaerPacingSlot("standard");
+    let download;
+    try {
+      [download] = await Promise.all([
+        page.waitForEvent("download", { timeout: 30_000 }),
+        formatBtn.click(),
+      ]);
+    } finally {
+      markSaerRequestCompleted();
+    }
 
     const ext = input.format === "image" ? "zip" : "pdf";
     const filename =

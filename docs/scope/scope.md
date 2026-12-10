@@ -21,6 +21,7 @@ A local TypeScript MCP server and CLI for Al Ramlah Travels that drives the SAER
 | 10 | Operational polish: API-backed status, inventory catalog tool, multi-option quotes, CLI parity & baseline commit | Slice 8 | done |
 | 11 | Hybrid `~/.saer-mcp/.env` auto-login vault & in-browser batch flight expansion | Slice 9 | done |
 | 12 | Al Ramlah Vendor Sync v2 (`packages[]` + `tickets[]`) & authenticated push (`saer_push_alramlah`) | Slice 10 | done |
+| 13 | Anti-ban `concurrency = 1` pacing, bounded `maxFlightsToExpand <= 15` (`flightIds`) & 60-minute circuit breaker | Slice 11 | done |
 
 ## Foundations
 
@@ -106,3 +107,11 @@ spec [0010](docs/specs/0010-hybrid-env-autologin-and-batch-expansion/index.md) �
 Upgrade `saer_export_alramlah` to Zod-validated batch `al-ramlah-vendor-sync/v2` (`packages[]` across `all_flights` 512-row matrices & `without_flight` land packages with `flightGroupKey` grouping, plus `tickets[]` from `/api/flights/agency`, with normalized `trueNetPkr` and `<= 0` `"On Request"` `null` integrity), add `saer_push_alramlah` + `loadAlRamlahSyncConfig()` + URL allowlist (`CONST-SEC-01`), scrub `ALRAMLAH_SYNC_TOKEN` / `Bearer` headers in `src/logger.ts`, and ratify `OD-07`.
 **Done when:** `buildAlRamlahVendorSyncV2`, `pushAlRamlahVendorSync`, `saer_export_alramlah` (v2), and `saer_push_alramlah` pass Vitest, `typecheck`, `lint`, `build`, and `8/8` `npm run cdd:check`.
 spec [0011](docs/specs/0011-alramlah-vendor-sync-v2/index.md) · code in `src/formatters/alramlah-studio.ts`, `src/auth-vault.ts`, `src/logger.ts`, `src/core.ts`, `src/remote.ts`, `src/index.ts`
+
+## Slice 11: Anti-ban `concurrency = 1` pacing, bounded flight expansion & 60-minute circuit breaker
+
+### 13. Anti-ban `concurrency = 1` pacing, bounded `maxFlightsToExpand <= 15` (`flightIds`) & 60-minute circuit breaker · done
+
+Enforce `concurrency = 1` sequential SAER.PK requests with randomized human jitter (`4–8s` standard, `8–14s` deep `?flight=`; `0ms` default in Vitest unless pacing DI is explicitly enabled), eliminate all `429` retry loops and `Promise.all` API bursts across `api.ts`, `packages.ts`, `tickets.ts`, and `session.ts`, cap `maxFlightsToExpand` at `1..15` (`default 5`, `0` banned by Zod), add `flightIds` (`max 15`) priority batch filtering, persist a 60-minute `~/.saer-mcp/cooldown.json` anti-ban circuit breaker (`SaerCooldownError`) on `429/403/502/503/504`/CAPTCHA/2FA, and surface `cooldown` on `saer_status` (`OD-08` / Al Ramlah `Spec 0044` `CONST-SYNC-02`).
+**Done when:** `tests/pacing.test.ts` and updated sync suites verify `0` retries, `concurrency = 1` pacing, `1..15` flight caps, `flightIds` ordering, and `cooldown.json` locking alongside `typecheck`, `lint`, `test`, `cdd:check` (`8/8`), and `build`.
+spec [0012](docs/specs/0012-anti-ban-pacing-and-circuit-breaker/index.md) · code in `src/site/pacing.ts`, `src/site/api.ts`, `src/site/session.ts`, `src/site/packages.ts`, `src/site/tickets.ts`, `src/domain/ranking.ts`, `src/core.ts`, `src/index.ts`

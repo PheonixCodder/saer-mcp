@@ -1,15 +1,32 @@
 import { z } from "zod";
 
-export const RoomTypeSchema = z.enum(["sharing", "quad", "triple", "double"]);
+export const RoomTypeSchema = z.enum([
+  "sharing",
+  "quint",
+  "quad",
+  "triple",
+  "double",
+]);
 export type RoomType = z.infer<typeof RoomTypeSchema>;
 
 export const MixedRoomAllocationSchema = z.object({
   sharing: z.number().int().min(0).optional(),
+  quint: z.number().int().min(0).optional(),
   quad: z.number().int().min(0).optional(),
   triple: z.number().int().min(0).optional(),
   double: z.number().int().min(0).optional(),
 });
 export type MixedRoomAllocation = z.infer<typeof MixedRoomAllocationSchema>;
+
+/**
+ * Confirmed Decision 4 (`E-069`): SAER.PK API prices default to net (`true`);
+ * set `SAER_RAW_ALREADY_NET=false` or `0` to strip active portal markup cleanly.
+ */
+export function isSaerRawAlreadyNet(): boolean {
+  const raw = process.env.SAER_RAW_ALREADY_NET?.trim().toLowerCase();
+  if (raw === "false" || raw === "0") return false;
+  return true;
+}
 
 export const PartyCompositionSchema = z.object({
   adults: z.number().int().min(1).default(1),
@@ -64,6 +81,7 @@ export interface MixedRoomQuoteBreakdown {
 
 const ROOM_BEDS: Record<RoomType, number> = {
   sharing: 1,
+  quint: 5,
   quad: 4,
   triple: 3,
   double: 2,
@@ -79,7 +97,7 @@ export function normalizeSaerTierPrice(
   rawPortalPricePkr: number | null | undefined,
   activePortalMarkupPkr: number,
   markup: Pick<MarkupOptions, "markupPkr" | "markupPercent">,
-  rawAlreadyNet: boolean = true,
+  rawAlreadyNet: boolean = isSaerRawAlreadyNet(),
 ): NormalizedPriceTier {
   if (
     rawPortalPricePkr === null ||
@@ -116,7 +134,7 @@ export function normalizeSaerTierPrice(
   return {
     roomType,
     portalDisplayPkr,
-    portalMarkupStrippedPkr: portalMarkup,
+    portalMarkupStrippedPkr: rawAlreadyNet ? 0 : portalMarkup,
     saerNetPkr,
     retailPerAdultPkr,
     marginPerAdultPkr,
@@ -202,7 +220,7 @@ export function computeFamilyTotals(
  * Computes exact totals for mixed-room family allocations (e.g., 1 Triple + 1 Double = 5 guests).
  */
 export function computeMixedRoomTotals(
-  tiers: Record<RoomType, NormalizedPriceTier>,
+  tiers: Partial<Record<RoomType, NormalizedPriceTier>>,
   allocation: MixedRoomAllocation,
   ziyaratPerTravellerPkr: number = 0,
 ): MixedRoomQuoteBreakdown {
@@ -212,13 +230,14 @@ export function computeMixedRoomTotals(
   let totalRetailPkr = 0;
   let totalMarginPkr = 0;
 
-  for (const rt of ["sharing", "quad", "triple", "double"] as const) {
+  for (const rt of ["sharing", "quint", "quad", "triple", "double"] as const) {
     const count = allocation[rt] ?? 0;
     if (count <= 0) continue;
     const guests = count * ROOM_BEDS[rt];
     totalGuests += guests;
     const tier = tiers[rt];
     if (
+      !tier ||
       tier.saerNetPkr === null ||
       tier.retailPerAdultPkr === null ||
       tier.marginPerAdultPkr === null

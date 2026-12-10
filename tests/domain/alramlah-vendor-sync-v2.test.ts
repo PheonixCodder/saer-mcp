@@ -261,14 +261,30 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     expect(() => AlRamlahVendorSyncPayloadV2Schema.parse(payload)).not.toThrow();
     expect(payload.schemaVersion).toBe("al-ramlah-vendor-sync/v2");
     expect(payload.vendor).toBe("saer");
-    expect(payload.portalMeta?.portalMarkupStrippedPkr).toBe(5000);
+    expect(payload.portalMeta?.portalMarkupDetectedPkr).toBe(5000);
+    expect(payload.portalMeta?.portalMarkupStrippedPkr).toBe(0);
     expect(payload.packages).toHaveLength(4);
 
     // Multi-hotel rows under the same SAER flight MUST share the exact same flightGroupKey
-    const svRow0 = payload.packages.find((p) => p.vendorExternalRef === "saer:fl-sv-lhe-101#0");
-    const svRow1 = payload.packages.find((p) => p.vendorExternalRef === "saer:fl-sv-lhe-101#1");
-    const flyJinnahRow = payload.packages.find((p) => p.vendorExternalRef === "saer:fl-9p-isb-202#0");
+    // and use deterministic SHA-256 content-hashed option refs (never positional #0/#1)
+    const svRow0 = payload.packages.find(
+      (p) =>
+        p.vendorExternalRef.startsWith("saer:fl-sv-lhe-101#") &&
+        p.title === "21 Days Umrah Executive",
+    );
+    const svRow1 = payload.packages.find(
+      (p) =>
+        p.vendorExternalRef.startsWith("saer:fl-sv-lhe-101#") &&
+        p.title === "21 Days Umrah Standard",
+    );
+    const flyJinnahRow = payload.packages.find((p) =>
+      p.vendorExternalRef.startsWith("saer:fl-9p-isb-202#"),
+    );
     const landRow = payload.packages.find((p) => p.vendorExternalRef === "saer:land-701");
+
+    expect(svRow0?.vendorExternalRef).toMatch(/^saer:fl-sv-lhe-101#[0-9a-f]{12}$/);
+    expect(svRow1?.vendorExternalRef).toMatch(/^saer:fl-sv-lhe-101#[0-9a-f]{12}$/);
+    expect(flyJinnahRow?.vendorExternalRef).toMatch(/^saer:fl-9p-isb-202#[0-9a-f]{12}$/);
 
     expect(svRow0?.flightGroupKey).toBe("saer:flight:fl-sv-lhe-101");
     expect(svRow1?.flightGroupKey).toBe("saer:flight:fl-sv-lhe-101");
@@ -329,8 +345,8 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     expect(flyJinnahRow?.trueNetPkr.triple).toBeNull();
     expect(flyJinnahRow?.trueNetPkr.double).toBeNull();
 
-    // Land-only package checks
-    expect(landRow?.flightGroupKey).toBe("saer:land:16:8-7");
+    // Land-only package checks (E-076 date range + airports + transport in flightGroupKey)
+    expect(landRow?.flightGroupKey).toBe("saer:land:2026-12-06:2026-12-21:JED-MED:8-7:tr1");
     expect(landRow?.upstreamSource).toBe("saer-without-flight");
     expect(landRow?.packageMode).toBe("land_only");
     expect(landRow?.gatewayCode).toBe("OWN");
@@ -634,11 +650,14 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     expect(svGroup?.trueNetPkr.quint).toBe(222000);
     expect(svGroup?.trueNetPkr.sharing).toBeNull();
     expect(svGroup?.hotelOptions).toHaveLength(3);
-    expect(svGroup?.hotelOptions?.map((o) => o.optionRef)).toEqual([
-      "saer:fl-sv-lhe-101#2",
-      "saer:fl-sv-lhe-101#1",
-      "saer:fl-sv-lhe-101#0",
+    expect(svGroup?.hotelOptions?.map((o) => o.title)).toEqual([
+      "21 Days Quint Saver",
+      "21 Days Umrah Standard",
+      "21 Days Umrah Executive",
     ]);
+    for (const opt of svGroup?.hotelOptions ?? []) {
+      expect(opt.optionRef).toMatch(/^saer:fl-sv-lhe-101#[0-9a-f]{12}$/);
+    }
 
     const totalHotelOptionsCount = payload.packages.reduce(
       (sum, pkg) => sum + (pkg.hotelOptions?.length ?? 1),
@@ -647,7 +666,7 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     expect(totalHotelOptionsCount).toBe(5);
   });
 
-  it("expands all matching flights when maxFlightsToExpand is 0 and preserves default 25 cap otherwise", async () => {
+  it("caps deep flight expansion at 15 (default 5), respects flightIds priority order, and enforces concurrency = 1", async () => {
     const baseFlight = BOARD_SAMPLE.flights[0]!;
     const manyFlights = Array.from({ length: 75 }, (_, i) => ({
       ...baseFlight,
@@ -673,26 +692,49 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       }),
     );
 
-    const unlimited = await fetchDeepExpandedCandidates(
+    const capped = await fetchDeepExpandedCandidates(
+      {},
+      { maxFlightsToExpand: 99, refresh: true },
+    );
+    expect(capped.flightsEligible).toBe(75);
+    expect(capped.flightsExpanded).toBe(15);
+    expect(capped.candidates).toHaveLength(15);
+    expect(mockSaerApiJsonBatch).toHaveBeenCalledTimes(1);
+    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toHaveLength(15);
+    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(1);
+
+    mockSaerApiJsonBatch.mockClear();
+    const zeroClamped = await fetchDeepExpandedCandidates(
       {},
       { maxFlightsToExpand: 0, refresh: true },
     );
-    expect(unlimited.flightsEligible).toBe(75);
-    expect(unlimited.flightsExpanded).toBe(75);
-    expect(unlimited.candidates).toHaveLength(75);
-    expect(mockSaerApiJsonBatch).toHaveBeenCalledTimes(1);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toHaveLength(75);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(4);
+    expect(zeroClamped.flightsExpanded).toBe(1);
+    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toHaveLength(1);
+    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(1);
 
     mockSaerApiJsonBatch.mockClear();
     const defaultCapped = await fetchDeepExpandedCandidates({}, { refresh: true });
     expect(defaultCapped.flightsEligible).toBe(75);
-    expect(defaultCapped.flightsExpanded).toBe(25);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toHaveLength(25);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(6);
+    expect(defaultCapped.flightsExpanded).toBe(5);
+    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toHaveLength(5);
+    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(1);
+
+    mockSaerApiJsonBatch.mockClear();
+    const prioritized = await fetchDeepExpandedCandidates(
+      { flightIds: ["fl-bulk-042", "fl-bulk-007", "fl-bulk-019"] },
+      { refresh: true },
+    );
+    expect(prioritized.flightsEligible).toBe(3);
+    expect(prioritized.flightsExpanded).toBe(3);
+    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toEqual([
+      "/api/public-packages/flight-board?flight=fl-bulk-042",
+      "/api/public-packages/flight-board?flight=fl-bulk-007",
+      "/api/public-packages/flight-board?flight=fl-bulk-019",
+    ]);
+    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(1);
   });
 
-  it("maps all 72 Haramain hotels from SAER flight-board into calculatorCatalog.hotels", () => {
+  it("maps Haramain hotels from SAER flight-board into calculatorCatalog.hotels excluding generic/compound placeholders", () => {
     const rawFixture = JSON.parse(
       readFileSync(
         join(process.cwd(), "tests", "fixtures", "saer", "raw", "xhr-006-umrah-all-flights.json"),
@@ -702,9 +744,11 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     const parsedBoard = FlightBoardResponseSchema.parse(rawFixture);
     const hotelsCatalog = mapBoardHotelsToCalculatorCatalog(parsedBoard.hotels);
 
-    expect(hotelsCatalog).toHaveLength(72);
+    // 72 raw dictionary entries minus 9 placeholder/slash-compound rows (E-074) = 63 canonical hotels
+    expect(hotelsCatalog).toHaveLength(63);
+    expect(hotelsCatalog.some((h) => /ANY HOTEL|\/|^[—-]+$/i.test(h.name))).toBe(false);
     expect(hotelsCatalog.every((h) => h.city === "makkah" || h.city === "madinah")).toBe(true);
-    expect(new Set(hotelsCatalog.map((h) => h.vendorHotelRef)).size).toBe(72);
+    expect(new Set(hotelsCatalog.map((h) => h.vendorHotelRef)).size).toBe(63);
 
     const arafat = hotelsCatalog.find((h) => h.name === "ARAFAT ZAHBI");
     expect(arafat).toEqual({
@@ -723,6 +767,6 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       calculatorCatalog: { hotels: hotelsCatalog },
     });
     expect(() => AlRamlahVendorSyncPayloadV2Schema.parse(payload)).not.toThrow();
-    expect(payload.calculatorCatalog?.hotels).toHaveLength(72);
+    expect(payload.calculatorCatalog?.hotels).toHaveLength(63);
   });
 });

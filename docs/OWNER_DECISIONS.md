@@ -1,6 +1,6 @@
-# `saer-mcp` — Ratified Owner Decisions (`OD-01`–`OD-07`)
+# `saer-mcp` — Ratified Owner Decisions (`OD-01`–`OD-08`)
 
-**Ratified Date**: `2026-11-26` (Session 01 `/grill-me` Design Walkthrough + Session 02 `OD-07` Ratification)
+**Ratified Date**: `2026-11-26` (Session 01 `/grill-me`, Session 02 `OD-07`, Session 03 `OD-08` / Al Ramlah `OD-13`)
 
 | ID | Decision Area | Ratified Choice | Governing Invariants & Specs |
 | :--- | :--- | :--- | :--- |
@@ -11,3 +11,4 @@
 | **`OD-05`** | **Surfaces & Formatters** | **MCP Server (`:8789` / CDP `:9335`) + CLI + Al Ramlah Formatters + Native Export (No Custom Web UI in v1)**: Ship MCP server, terminal CLI, client-safe WhatsApp quote formatter (`CONST-SEC-03` wholesale stripped), `al-ramlah-travels` Studio v1 JSON export, and native SAER.PK `Export` (PDF/Image ZIP). | `CONST-SEC-03`, `CONST-SEC-05`, `Spec 0001`, `Spec 0005` |
 | **`OD-06`** | **Repository Layout, Skills & Ledger** | **Root-Level `Beta` CDD/SDD + Verbatim Prompt Ledger + 11 Skills**: Root TypeScript ESM layout (`services/` & `how-to-use/` gitignored), 9 ported `jsmastery-pro/skills` + 2 domain skills (`saer-portal-dom`, `prompt-ledger`), backfilled `PROMPT_LEDGER.md` from `P-001`, and deterministic 8-gate `scripts/verify-cdd.mjs`. | `CONST-SEC-04`, `CONST-CDD-01`, `Spec 0001` |
 | **`OD-07`** | **Agency-Internal B2B Sync vs. Client Redaction** | **Authenticated `al-ramlah-vendor-sync/v2` B2B Sync (`packages[]` + `tickets[]`)**: Client-facing `saer_format_quote` strictly strips 100% of wholesale net rates, portal markup internals, and supplier identifiers (`CONST-SEC-03`). Authenticated agency-internal B2B sync tools (`saer_export_alramlah` v2 & `saer_push_alramlah`) emit `al-ramlah-vendor-sync/v2` `trueNetPkr` (`packages[]` across `with_flight` 512-row matrices & `land_only`, plus `tickets[]` from group tickets) exclusively to Al Ramlah Travels' admin-gated `/api/admin/vendor-sync` endpoint (`ALRAMLAH_SYNC_URL` / `ALRAMLAH_SYNC_TOKEN`, never `saer.pk`). | `CONST-SEC-01`, `CONST-SEC-02`, `CONST-SEC-03`, `CONST-DOM-01`, `Spec 0011` |
+| **`OD-08`** | **Anti-Ban Pacing & 60-Minute Circuit Breaker (`Spec 0044` / `OD-13`)** | **Strict `concurrency = 1` Human-Jittered Pacing + Persistent 60m Lock**: Ban parallel `saerApiJsonBatch` workers, `Promise.all` API bursts, `maxFlightsToExpand: 0`, and `429` retry loops. Enforce `concurrency = 1` sequential execution (`4–8s` standard API jitter, `8–14s` deep `?flight=` jitter), cap `maxFlightsToExpand` at `1..15` (default `5`), support exact `flightIds` (`max 15`) priority batches for Al Ramlah drip sync, and trip persistent `~/.saer-mcp/cooldown.json` for 60 minutes on the first `429/403/502/503/504` or CAPTCHA/2FA challenge (`0` retries). | `CONST-SEC-06`, `Spec 0012` |

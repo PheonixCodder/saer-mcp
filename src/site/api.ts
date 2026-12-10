@@ -1,5 +1,15 @@
+import type { Page } from "playwright-core";
 import { getSaerPage, SAER_UMRAH_URL, withBrowserPageLock } from "../chrome.js";
 import { logger } from "../logger.js";
+import {
+  assertSaerCircuitClosed,
+  detectChallengeResponse,
+  isCircuitBreakerStatus,
+  isDeepFlightPath,
+  markSaerRequestCompleted,
+  tripSaerCircuitBreaker,
+  waitForSaerPacingSlot,
+} from "./pacing.js";
 import { inspectSessionOnPage } from "./session.js";
 
 export const SAER_API_BASE = "https://api.saer.pk";
@@ -29,23 +39,45 @@ export function assertReadOnlyApiPath(apiPath: string): void {
   }
 }
 
-export async function saerApiJson<T>(
+interface RawPageFetchResult {
+  ok: boolean;
+  status: number;
+  text: string;
+  cfMitigated?: string;
+  networkError?: string;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error
+      ? signal.reason
+      : new Error("SAER.PK request aborted by caller.");
+  }
+}
+
+/**
+ * Executes a single paced read-only SAER.PK API request on an authenticated browser Page.
+ * Performs at most one `401` `/api/auth/refresh` recovery (propagating any `429/403/5xx` or HTML challenge
+ * on refresh directly to the breaker) and ZERO retries on breaker statuses or challenges (`CONST-SYNC-02`).
+ */
+async function executeSinglePacedFetch(
+  page: Page,
   apiPath: string,
-  options?: { method?: "GET" | "POST"; body?: unknown },
-): Promise<T> {
-  assertReadOnlyApiPath(apiPath);
+  options?: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal },
+): Promise<RawPageFetchResult> {
+  throwIfAborted(options?.signal);
+  assertSaerCircuitClosed();
   const method = options?.method ?? "GET";
+  await waitForSaerPacingSlot(
+    isDeepFlightPath(apiPath) ? "deep_flight" : "standard",
+    undefined,
+    options?.signal,
+  );
+  throwIfAborted(options?.signal);
 
-  return withBrowserPageLock(async () => {
-    const page = await getSaerPage(SAER_UMRAH_URL);
-    const session = await inspectSessionOnPage(page, { allowAutoLogin: true });
-    if (!session.signedIn) {
-      throw new Error(
-        "SAER.PK session is not signed in. Run `npm run login` and complete manual 2FA sign-in in Chrome (:9335).",
-      );
-    }
-
-    const result = await page.evaluate(
+  let result: RawPageFetchResult;
+  try {
+    result = await page.evaluate(
       async ({
         baseUrl,
         path,
@@ -69,36 +101,66 @@ export async function saerApiJson<T>(
           });
         };
 
-        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-        let res = await doFetch();
-        if (res.status === 401) {
-          const refreshRes = await fetch(`${baseUrl}/api/auth/refresh`, {
-            method: "POST",
-            credentials: "include",
-          }).catch(() => null);
-          if (refreshRes?.ok) {
-            const refreshed = (await refreshRes.json().catch(() => null)) as {
-              access_token?: string;
-            } | null;
-            if (refreshed?.access_token) {
-              localStorage.setItem("access_token", refreshed.access_token);
+        try {
+          let res = await doFetch();
+          if (res.status === 401) {
+            const refreshRes = await fetch(`${baseUrl}/api/auth/refresh`, {
+              method: "POST",
+              credentials: "include",
+            }).catch(() => null);
+            if (refreshRes) {
+              const refreshCf = refreshRes.headers?.get?.("cf-mitigated") ?? undefined;
+              const refreshText = await refreshRes.text().catch(() => "");
+              if (!refreshRes.ok) {
+                return {
+                  ok: false,
+                  status: refreshRes.status,
+                  text: refreshText,
+                  ...(refreshCf ? { cfMitigated: refreshCf } : {}),
+                };
+              }
+              try {
+                const refreshed = JSON.parse(refreshText) as {
+                  access_token?: string;
+                } | null;
+                if (refreshed?.access_token) {
+                  localStorage.setItem("access_token", refreshed.access_token);
+                  res = await doFetch();
+                } else {
+                  return {
+                    ok: false,
+                    status: 401,
+                    text: refreshText,
+                    ...(refreshCf ? { cfMitigated: refreshCf } : {}),
+                  };
+                }
+              } catch {
+                return {
+                  ok: false,
+                  status: refreshRes.status,
+                  text: refreshText,
+                  ...(refreshCf ? { cfMitigated: refreshCf } : {}),
+                };
+              }
             }
-            res = await doFetch();
           }
-        }
 
-        for (let attempt = 0; res.status === 429 && attempt < 3; attempt++) {
-          const retryHeader = Number(res.headers.get("retry-after"));
-          const waitMs =
-            Number.isFinite(retryHeader) && retryHeader > 0
-              ? Math.min(retryHeader * 1000, 8000)
-              : (attempt + 1) * 2000;
-          await sleep(waitMs);
-          res = await doFetch();
+          const cfMitigated = res.headers?.get?.("cf-mitigated") ?? undefined;
+          const text = await res.text();
+          return {
+            ok: res.ok,
+            status: res.status,
+            text,
+            ...(cfMitigated ? { cfMitigated } : {}),
+          };
+        } catch (err: unknown) {
+          return {
+            ok: false,
+            status: 0,
+            text: "",
+            networkError: err instanceof Error ? err.message : String(err),
+          };
         }
-
-        const text = await res.text();
-        return { ok: res.ok, status: res.status, text };
       },
       {
         baseUrl: SAER_API_BASE,
@@ -107,14 +169,65 @@ export async function saerApiJson<T>(
         payload: options?.body,
       },
     );
+  } finally {
+    markSaerRequestCompleted();
+  }
 
+  if (isCircuitBreakerStatus(result.status)) {
+    throw tripSaerCircuitBreaker({
+      status: result.status,
+      apiPath,
+      reason: `SAER.PK API ${method} ${apiPath} failed with HTTP ${result.status}.`,
+    });
+  }
+
+  const challengeReason = detectChallengeResponse(result.text, result.cfMitigated);
+  if (challengeReason) {
+    throw tripSaerCircuitBreaker({
+      status: "challenge",
+      apiPath,
+      reason: `SAER.PK API ${method} ${apiPath} intercepted by challenge: ${challengeReason}.`,
+    });
+  }
+
+  return result;
+}
+
+export async function saerApiJson<T>(
+  apiPath: string,
+  options?: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal },
+): Promise<T> {
+  assertReadOnlyApiPath(apiPath);
+  throwIfAborted(options?.signal);
+  assertSaerCircuitClosed();
+  const method = options?.method ?? "GET";
+
+  return withBrowserPageLock(async () => {
+    throwIfAborted(options?.signal);
+    assertSaerCircuitClosed();
+    const page = await getSaerPage(SAER_UMRAH_URL);
+    const session = await inspectSessionOnPage(page, {
+      allowAutoLogin: true,
+      fetchApiMeta: false,
+    });
+    assertSaerCircuitClosed();
+    if (!session.signedIn) {
+      throw new Error(
+        "SAER.PK session is not signed in. Run `npm run login` and complete manual 2FA sign-in in Chrome (:9335).",
+      );
+    }
+
+    const result = await executeSinglePacedFetch(page, apiPath, options);
     if (!result.ok) {
       logger.warn("SAER.PK read-only API returned non-OK", {
         apiPath,
         status: result.status,
+        ...(result.networkError ? { error: result.networkError } : {}),
       });
       throw new Error(
-        `SAER.PK API ${method} ${apiPath} failed with HTTP ${result.status}.`,
+        result.networkError
+          ? `SAER.PK API ${method} ${apiPath} failed: ${result.networkError}`
+          : `SAER.PK API ${method} ${apiPath} failed with HTTP ${result.status}.`,
       );
     }
 
@@ -123,98 +236,75 @@ export async function saerApiJson<T>(
 }
 
 /**
- * Fetches multiple read-only SAER.PK API paths in a single browser lock + single session check
- * with a bounded in-browser worker pool (default 6, up to 10 for full-board 285+ flight scans).
+ * Fetches multiple read-only SAER.PK API paths strictly sequentially (`concurrency = 1`)
+ * under a single browser lock + single session check with human-jittered pacing (`CONST-SYNC-02`).
+ * Caller `_concurrency > 1` values are intentionally ignored. Immediately aborts and throws on
+ * `429/403/500/502-504/520-530`, HTML/Cloudflare challenge bodies, `401`, or caller abort signal (`E-067`).
  */
 export async function saerApiJsonBatch<T>(
   apiPaths: string[],
-  concurrency: number = 6,
+  _concurrency: number = 1,
+  options?: { signal?: AbortSignal },
 ): Promise<(T | null)[]> {
   for (const p of apiPaths) {
     assertReadOnlyApiPath(p);
   }
+  throwIfAborted(options?.signal);
+  assertSaerCircuitClosed();
   if (apiPaths.length === 0) return [];
 
   return withBrowserPageLock(async () => {
+    throwIfAborted(options?.signal);
+    assertSaerCircuitClosed();
     const page = await getSaerPage(SAER_UMRAH_URL);
-    const session = await inspectSessionOnPage(page, { allowAutoLogin: true });
+    const session = await inspectSessionOnPage(page, {
+      allowAutoLogin: true,
+      fetchApiMeta: false,
+    });
+    assertSaerCircuitClosed();
     if (!session.signedIn) {
       throw new Error(
         "SAER.PK session is not signed in. Run `npm run login` and complete manual 2FA sign-in in Chrome (:9335).",
       );
     }
 
-    const rawResults = await page.evaluate(
-      async ({
-        baseUrl,
-        paths,
-        batchSize,
-      }: {
-        baseUrl: string;
-        paths: string[];
-        batchSize: number;
-      }) => {
-        const token = localStorage.getItem("access_token") ?? "";
-        const headers: Record<string, string> = token
-          ? { Authorization: `Bearer ${token}` }
-          : {};
-        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-        const out: (string | null)[] = new Array(paths.length).fill(null);
-        let nextIndex = 0;
-        let globalCooldownUntil = 0;
-        const workerCount = Math.min(batchSize, paths.length);
+    const results: (T | null)[] = [];
+    for (const apiPath of apiPaths) {
+      throwIfAborted(options?.signal);
+      const res = await executeSinglePacedFetch(page, apiPath, {
+        method: "GET",
+        signal: options?.signal,
+      });
 
-        const runWorker = async () => {
-          while (nextIndex < paths.length) {
-            const idx = nextIndex++;
-            const p = paths[idx];
-            if (!p) continue;
-            try {
-              const waitBefore = globalCooldownUntil - Date.now();
-              if (waitBefore > 0) await sleep(waitBefore);
-
-              let res = await fetch(`${baseUrl}${p}`, { headers });
-              for (let attempt = 0; res.status === 429 && attempt < 6; attempt++) {
-                const retryHeader = Number(res.headers.get("retry-after"));
-                const baseWait =
-                  Number.isFinite(retryHeader) && retryHeader > 0
-                    ? Math.min(retryHeader * 1000, 15000)
-                    : (attempt + 1) * 2500;
-                globalCooldownUntil = Math.max(
-                  globalCooldownUntil,
-                  Date.now() + baseWait,
-                );
-                const jitter = Math.floor(Math.random() * 400);
-                await sleep(Math.max(baseWait, globalCooldownUntil - Date.now()) + jitter);
-                res = await fetch(`${baseUrl}${p}`, { headers });
-              }
-              if (!res.ok) {
-                out[idx] = null;
-                continue;
-              }
-              out[idx] = await res.text();
-              if (paths.length > 30) {
-                await sleep(80);
-              }
-            } catch {
-              out[idx] = null;
-            }
-          }
-        };
-
-        await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-        return out;
-      },
-      { baseUrl: SAER_API_BASE, paths: apiPaths, batchSize: Math.max(1, concurrency) },
-    );
-
-    return rawResults.map((text) => {
-      if (!text) return null;
-      try {
-        return JSON.parse(text) as T;
-      } catch {
-        return null;
+      if (res.status === 401) {
+        throw new Error(
+          `SAER.PK batch aborted at ${apiPath}: HTTP 401 unauthorized/session expired.`,
+        );
       }
-    });
+
+      if (/^\s*</.test(res.text)) {
+        throw new Error(
+          `SAER.PK batch aborted at ${apiPath}: unexpected HTML response (HTTP ${res.status}).`,
+        );
+      }
+
+      if (!res.ok || !res.text) {
+        logger.warn("SAER.PK sequential batch item returned non-OK", {
+          apiPath,
+          status: res.status,
+          ...(res.networkError ? { error: res.networkError } : {}),
+        });
+        results.push(null);
+        continue;
+      }
+
+      try {
+        results.push(JSON.parse(res.text) as T);
+      } catch {
+        results.push(null);
+      }
+    }
+
+    return results;
   });
 }

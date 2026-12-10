@@ -99,9 +99,12 @@ export interface NormalizedUmrahOption {
   selectedTier: NormalizedPriceTier;
   family: FamilyQuoteBreakdown;
   mixedRoomQuote?: MixedRoomQuoteBreakdown;
+  physicalFlightKey?: string;
+  duplicatePhysicalFlightIds?: string[];
 }
 
 export interface PackageFilterCriteria {
+  flightIds?: string[];
   origin?: string;
   origins?: string[];
   landingCity?: string;
@@ -144,6 +147,8 @@ export interface PackageFilterCriteria {
   departureWeekdays?: WeekdayShort[];
   excludeLateNightReturn?: boolean;
   infantPricedOnly?: boolean;
+  includeZeroSeats?: boolean;
+  deduplicatePhysicalFlights?: boolean;
   groupByFlight?: boolean;
   sortBy?: "cheapest" | "closest_makkah" | "earliest_departure" | "most_seats";
   limit?: number;
@@ -171,6 +176,8 @@ export interface DistanceBandSummary {
 
 export interface FlightGroupedPackages {
   flightId: string;
+  physicalFlightKey?: string;
+  duplicateFlightIds?: string[];
   airline: string;
   airlineCode: string;
   routeSummary: string;
@@ -230,6 +237,8 @@ export interface RawPackageCandidate {
   childWithoutBedNetPkr?: number | null;
   infantNetPkr?: number | null;
   rawAlreadyNet: boolean;
+  physicalFlightKey?: string;
+  duplicatePhysicalFlightIds?: string[];
 }
 
 function summarizeCityHotels(
@@ -260,19 +269,55 @@ function summarizeCityHotels(
   }
   const nights = legs.reduce((acc, l) => acc + l.nights, 0);
   const first = legs[0]!;
+  const distinctNames = new Set(
+    legs.map((l) => l.name.trim().toLowerCase().replace(/\s+/g, " ")),
+  );
+  const combinedName =
+    distinctNames.size > 1
+      ? legs.map((l) => `${l.name.trim()} (${l.nights}N)`).join(" + ")
+      : first.name;
+  const anyShuttleTrue = legs.some((l) => l.shuttle === true);
+  const allShuttleFalse = legs.every((l) => l.shuttle === false);
+  const combinedShuttle: boolean | null = anyShuttleTrue
+    ? true
+    : allShuttleFalse
+      ? false
+      : null;
+
   return {
-    name: first.name,
+    name: combinedName,
     hotelType: first.hotelType,
     stars: parseHotelStars(first.hotelType),
     distanceMeters: first.distanceMeters,
     road: first.road,
     address: first.address,
-    shuttle: first.shuttle,
+    shuttle: combinedShuttle,
     nights,
   };
 }
 
-function matchesDurationRange(
+export function isWalkingAccessible(
+  shuttle: boolean | null,
+  distanceMeters: number | null,
+): boolean {
+  if (shuttle === true) return false;
+  if (shuttle === false) return true;
+  // Tri-state null: exclude unknown shuttle status unless verified <= 900m (E-074)
+  return distanceMeters !== null && distanceMeters <= 900;
+}
+
+function matchesFirstCityFilter(firstLegCity: string, wanted: string): boolean {
+  const w = wanted.trim().toLowerCase();
+  if (!w) return true;
+  const leg = firstLegCity.trim().toLowerCase();
+  if (w === "makkah" || w === "mecca") return /makkah|mecca/i.test(leg);
+  if (w === "madinah" || w === "madina" || w === "medina") {
+    return /madinah|madina|medina/i.test(leg);
+  }
+  return leg.includes(w);
+}
+
+export function matchesDurationRange(
   packageDays: number,
   numNights: number,
   minDays?: number,
@@ -280,13 +325,11 @@ function matchesDurationRange(
 ): boolean {
   // SAER.PK often reports package_days: 21 alongside num_days: 20 (nights)
   const dayMeasures = [packageDays, numNights, numNights + 1];
-  if (minDays !== undefined && !dayMeasures.some((d) => d >= minDays)) {
-    return false;
-  }
-  if (maxDays !== undefined && !dayMeasures.some((d) => d <= maxDays)) {
-    return false;
-  }
-  return true;
+  return dayMeasures.some(
+    (d) =>
+      (minDays === undefined || d >= minDays) &&
+      (maxDays === undefined || d <= maxDays),
+  );
 }
 
 export function rankUmrahPackages(
@@ -299,7 +342,7 @@ export function rankUmrahPackages(
   const requestedRooms: RoomType[] =
     criteria.roomTypes && criteria.roomTypes.length > 0
       ? criteria.roomTypes
-      : ["sharing", "quad", "triple", "double"];
+      : ["sharing", "quint", "quad", "triple", "double"];
 
   const sortedBands = criteria.distanceBandsMeters
     ? [...new Set(criteria.distanceBandsMeters.filter((n) => n > 0))].sort((a, b) => a - b)
@@ -315,6 +358,7 @@ export function rankUmrahPackages(
   for (const c of candidates) {
     const tiers: Record<RoomType, NormalizedPriceTier> = {
       sharing: normalizeSaerTierPrice("sharing", c.rawPrices.sharing, activePortalMarkupPkr, markup, c.rawAlreadyNet),
+      quint: normalizeSaerTierPrice("quint", c.rawPrices.quint ?? c.quintNetPkr, activePortalMarkupPkr, markup, c.rawAlreadyNet),
       quad: normalizeSaerTierPrice("quad", c.rawPrices.quad, activePortalMarkupPkr, markup, c.rawAlreadyNet),
       triple: normalizeSaerTierPrice("triple", c.rawPrices.triple, activePortalMarkupPkr, markup, c.rawAlreadyNet),
       double: normalizeSaerTierPrice("double", c.rawPrices.double, activePortalMarkupPkr, markup, c.rawAlreadyNet),
@@ -335,6 +379,13 @@ export function rankUmrahPackages(
           : `${outOrig}-${outDest}/${retOrig}-${retDest}`;
 
     // Hard structural filters
+    if (
+      criteria.flightIds &&
+      criteria.flightIds.length > 0 &&
+      !criteria.flightIds.includes(c.flightId)
+    ) {
+      continue;
+    }
     if (
       criteria.routePattern &&
       !matchesRoutePattern(outOrig, outDest, retOrig, retDest, criteria.routePattern)
@@ -400,7 +451,7 @@ export function rankUmrahPackages(
     }
     if (criteria.firstCity) {
       const firstLegCity = c.hotels[0]?.city ?? "";
-      if (!new RegExp(criteria.firstCity, "i").test(firstLegCity)) continue;
+      if (!matchesFirstCityFilter(firstLegCity, criteria.firstCity)) continue;
     }
     if (criteria.directOnly && !/non[-\s]?stop|direct/i.test(c.flightType)) {
       continue;
@@ -525,11 +576,25 @@ export function rankUmrahPackages(
 
     const selectedTier = passingRooms[0] ?? cheapestPriced ?? tiers[requestedRooms[0] ?? "sharing"];
     const family = computeFamilyTotals(selectedTier, party, {
+      childWithoutBedNetPkr: c.childWithoutBedNetPkr,
       makkahZiyaratPkr: markup.makkahZiyaratPkr,
       madinahZiyaratPkr: markup.madinahZiyaratPkr,
       minMarginPkr: markup.minMarginPkr,
       infantFarePending: c.infantFarePending,
     });
+
+    const mixedRoomQuote = criteria.mixedRoomAllocation
+      ? computeMixedRoomTotals(
+          tiers,
+          criteria.mixedRoomAllocation,
+          family.ziyaratPerTravellerPkr,
+        )
+      : undefined;
+
+    const requiredSeats =
+      mixedRoomQuote && mixedRoomQuote.totalGuests > 0
+        ? mixedRoomQuote.totalGuests
+        : family.billableSeats;
 
     const failReasons: string[] = [];
     if (passingRooms.length === 0) {
@@ -549,14 +614,32 @@ export function rankUmrahPackages(
       }
     }
 
-    if (c.mode === "all_flights" && c.seatsAvailable < family.billableSeats) {
-      failReasons.push(`Only ${c.seatsAvailable} seat(s) left; need ${family.billableSeats}`);
+    if (
+      !criteria.includeZeroSeats &&
+      c.mode === "all_flights" &&
+      c.seatsAvailable < requiredSeats
+    ) {
+      failReasons.push(`Only ${c.seatsAvailable} seat(s) left; need ${requiredSeats}`);
     }
-    if (criteria.walkingOnly && makkah.shuttle === true) {
-      failReasons.push(`Makkah hotel requires shuttle (${makkah.distanceMeters ?? "?"}m)`);
+    if (
+      criteria.walkingOnly &&
+      !isWalkingAccessible(makkah.shuttle, makkah.distanceMeters)
+    ) {
+      failReasons.push(
+        makkah.shuttle === true
+          ? `Makkah hotel requires shuttle (${makkah.distanceMeters ?? "?"}m)`
+          : `Makkah hotel walking status unconfirmed (${makkah.distanceMeters ?? "unknown"}m)`,
+      );
     }
-    if (criteria.madinahWalkingOnly && madinah.shuttle === true) {
-      failReasons.push(`Madinah hotel requires shuttle (${madinah.distanceMeters ?? "?"}m)`);
+    if (
+      criteria.madinahWalkingOnly &&
+      !isWalkingAccessible(madinah.shuttle, madinah.distanceMeters)
+    ) {
+      failReasons.push(
+        madinah.shuttle === true
+          ? `Madinah hotel requires shuttle (${madinah.distanceMeters ?? "?"}m)`
+          : `Madinah hotel walking status unconfirmed (${madinah.distanceMeters ?? "unknown"}m)`,
+      );
     }
     if (
       effectiveMaxMakkahDistance !== undefined &&
@@ -604,14 +687,6 @@ export function rankUmrahPackages(
         prev = bound;
       }
     }
-
-    const mixedRoomQuote = criteria.mixedRoomAllocation
-      ? computeMixedRoomTotals(
-          tiers,
-          criteria.mixedRoomAllocation,
-          family.ziyaratPerTravellerPkr,
-        )
-      : undefined;
 
     matches.push({
       packageId: c.packageId,
@@ -664,13 +739,7 @@ export function rankUmrahPackages(
       madinahShuttle: madinah.shuttle,
       madinahRoad: madinah.road,
       tiers,
-      quintNetPkr: normalizeSaerTierPrice(
-        "sharing",
-        c.quintNetPkr,
-        activePortalMarkupPkr,
-        markup,
-        c.rawAlreadyNet,
-      ).saerNetPkr,
+      quintNetPkr: tiers.quint.saerNetPkr,
       childWithoutBedNetPkr: c.childWithoutBedNetPkr ?? null,
       infantNetPkr: c.infantNetPkr ?? null,
       matchedRoomType: selectedTier.roomType,
@@ -679,6 +748,10 @@ export function rankUmrahPackages(
       selectedTier,
       family,
       ...(mixedRoomQuote ? { mixedRoomQuote } : {}),
+      ...(c.physicalFlightKey ? { physicalFlightKey: c.physicalFlightKey } : {}),
+      ...(c.duplicatePhysicalFlightIds && c.duplicatePhysicalFlightIds.length > 0
+        ? { duplicatePhysicalFlightIds: c.duplicatePhysicalFlightIds }
+        : {}),
     });
   }
 
@@ -731,10 +804,18 @@ export function rankUmrahPackages(
   if (criteria.groupByFlight) {
     const map = new Map<string, FlightGroupedPackages>();
     for (const m of limitedMatches) {
-      let group = map.get(m.flightId);
+      const groupKey =
+        criteria.deduplicatePhysicalFlights && m.physicalFlightKey
+          ? m.physicalFlightKey
+          : m.flightId;
+      let group = map.get(groupKey);
       if (!group) {
         group = {
           flightId: m.flightId,
+          ...(m.physicalFlightKey ? { physicalFlightKey: m.physicalFlightKey } : {}),
+          ...(m.duplicatePhysicalFlightIds && m.duplicatePhysicalFlightIds.length > 0
+            ? { duplicateFlightIds: m.duplicatePhysicalFlightIds }
+            : {}),
           airline: m.airline,
           airlineCode: m.airlineCode,
           routeSummary: m.routeSummary,
@@ -748,10 +829,13 @@ export function rankUmrahPackages(
           cheapestRetailPkr: null,
           packages: [],
         };
-        map.set(m.flightId, group);
+        map.set(groupKey, group);
       }
       group.packages.push(m);
       group.matchedCount++;
+      if (m.seatsAvailable > group.seatsAvailable) {
+        group.seatsAvailable = m.seatsAvailable;
+      }
       const price = m.selectedTier.retailPerAdultPkr;
       if (price !== null && (group.cheapestRetailPkr === null || price < group.cheapestRetailPkr)) {
         group.cheapestRetailPkr = price;

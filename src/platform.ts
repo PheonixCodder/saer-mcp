@@ -1,7 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 
 export const IS_MAC = process.platform === "darwin";
 export const IS_WIN = process.platform === "win32";
@@ -20,11 +29,46 @@ export function formatPktTimestamp(date: Date = new Date()): string {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
   }).formatToParts(date);
   const pick = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? "00";
-  return `${pick("year")}-${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}:${pick("second")} PKT`;
+  const rawHour = Number.parseInt(pick("hour"), 10);
+  const hour = String(Number.isFinite(rawHour) ? rawHour % 24 : 0).padStart(2, "0");
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${hour}:${pick("minute")}:${pick("second")} PKT`;
+}
+
+/**
+ * Atomically writes a UTF-8 file using a temp file + rename, with Windows EPERM/EACCES fallback.
+ */
+export function writeFileAtomicSync(
+  target: string,
+  content: string,
+  mode: number = 0o600,
+): void {
+  mkdirSync(dirname(target), { recursive: true });
+  const tmpFile = `${target}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  writeFileSync(tmpFile, content, { encoding: "utf8", mode });
+  try {
+    renameSync(tmpFile, target);
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "EPERM" || code === "EACCES" || code === "EXDEV") {
+      copyFileSync(tmpFile, target);
+      try {
+        unlinkSync(tmpFile);
+      } catch {
+        // Best-effort cleanup of temp file
+      }
+      return;
+    }
+    try {
+      unlinkSync(tmpFile);
+    } catch {
+      // Best-effort cleanup of temp file
+    }
+    throw err;
+  }
 }
 
 export function chromeExecutable(): string {

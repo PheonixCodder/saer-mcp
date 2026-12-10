@@ -3,6 +3,13 @@ import { hasAutoLoginCredentials } from "./auth-vault.js";
 import { CDP_PORT, isCdpUp } from "./chrome.js";
 import { evaluatePackageVsTicket, type PackageVsTicketAnalysis } from "./domain/land-cost.js";
 import {
+  matchesRoadQuery,
+  normalizeAirlineCode,
+  normalizeCityCode,
+  parseHotelStars,
+} from "./domain/aliases.js";
+import {
+  isSaerRawAlreadyNet,
   MarkupOptionsSchema,
   MixedRoomAllocationSchema,
   PartyCompositionSchema,
@@ -10,6 +17,7 @@ import {
   type RoomType,
 } from "./domain/pricing.js";
 import {
+  isWalkingAccessible,
   rankUmrahPackages,
   type NormalizedUmrahOption,
   type RankedPackagesOutput,
@@ -27,12 +35,6 @@ import {
   formatTicketWhatsAppQuote,
   formatUmrahWhatsAppQuote,
 } from "./formatters/whatsapp-quote.js";
-import {
-  matchesRoadQuery,
-  normalizeAirlineCode,
-  normalizeCityCode,
-  parseHotelStars,
-} from "./domain/aliases.js";
 import { formatPktTimestamp } from "./platform.js";
 import { SAER_PLAYBOOK } from "./playbook.js";
 import {
@@ -40,13 +42,21 @@ import {
   type PackageExportResult,
 } from "./site/export.js";
 import {
+  DEFAULT_FLIGHTS_TO_EXPAND,
+  MAX_FLIGHTS_TO_EXPAND_CAP,
   fetchDeepExpandedCandidates,
   fetchFlightBoardCandidates,
   fetchFullRowsForFlight,
   fetchLandPackages,
   getCachedOrLiveBoardHotels,
+  isBoardCacheFresh,
   verifyLivePackagePrice,
 } from "./site/packages.js";
+import {
+  readSaerCooldownState,
+  SaerCooldownError,
+  type SaerCooldownState,
+} from "./site/pacing.js";
 import { checkSaerSession, type SessionStatus } from "./site/session.js";
 import {
   searchGroupTickets,
@@ -99,6 +109,8 @@ const packagesSearchShape = {
     .optional(),
   excludeLateNightReturn: z.boolean().optional(),
   infantPricedOnly: z.boolean().optional(),
+  includeZeroSeats: z.boolean().optional(),
+  deduplicatePhysicalFlights: z.boolean().optional(),
   adults: z.number().int().min(1).optional(),
   childrenWithBed: z.number().int().min(0).optional(),
   childrenWithoutBed: z.number().int().min(0).optional(),
@@ -109,13 +121,15 @@ const packagesSearchShape = {
   makkahZiyaratPkr: z.number().min(0).optional(),
   madinahZiyaratPkr: z.number().min(0).optional(),
   expandAllRows: z.boolean().optional(),
-  maxFlightsToExpand: z.number().int().min(0).max(2000).optional(),
+  maxFlightsToExpand: z.number().int().min(1).max(MAX_FLIGHTS_TO_EXPAND_CAP).optional(),
+  flightIds: z.array(z.string().min(1)).min(1).max(MAX_FLIGHTS_TO_EXPAND_CAP).optional(),
   groupByFlight: z.boolean().optional(),
   sortBy: z
     .enum(["cheapest", "closest_makkah", "earliest_departure", "most_seats"])
     .optional(),
   limit: z.number().int().min(0).max(200000).optional(),
   refresh: z.boolean().optional(),
+  refreshPerFlight: z.boolean().optional(),
 } as const;
 
 const landPackagesSearchShape = {
@@ -157,6 +171,7 @@ const ticketsSearchShape = {
   maxRetailAdultPkr: z.number().optional(),
   minRetailAdultPkr: z.number().optional(),
   mealOnly: z.boolean().optional(),
+  includeZeroSeats: z.boolean().optional(),
   adults: z.number().int().min(1).optional(),
   children: z.number().int().min(0).optional(),
   infants: z.number().int().min(0).optional(),
@@ -301,8 +316,15 @@ export interface StatusResult {
   autoLoginConfigured: boolean;
   checkedAtPkt: string;
   session: SessionStatus | null;
+  cooldown?: SaerCooldownState | null;
   hint: string;
   playbook?: string;
+}
+
+export interface RpcCallContext {
+  signal?: AbortSignal;
+  refreshBoard?: boolean;
+  refreshMarkup?: boolean;
 }
 
 export interface PackagesSearchResult extends RankedPackagesOutput {
@@ -314,6 +336,8 @@ export interface PackagesSearchResult extends RankedPackagesOutput {
   deepExpanded: boolean;
   flightsExpanded?: number;
   flightsEligible?: number;
+  expandedFlightIds?: string[];
+  failedFlightIds?: string[];
   truncationWarning?: string;
   sourceUrl: string;
 }
@@ -380,6 +404,9 @@ export interface ExportAlramlahResult {
   packageCount: number;
   totalHotelOptionsCount: number;
   ticketCount: number;
+  expandedFlightIds?: string[];
+  failedFlightIds?: string[];
+  ticketsComplete: boolean;
   payload: AlRamlahVendorSyncPayloadV2;
 }
 
@@ -388,19 +415,55 @@ export interface PushAlramlahResult extends PushAlRamlahVendorSyncResult {
 }
 
 export interface Core {
-  status(args?: StatusArgs): Promise<StatusResult>;
-  inventorySummary(args?: InventorySummaryArgs): Promise<InventorySummaryResult>;
-  packagesSearch(args?: PackagesSearchArgs): Promise<PackagesSearchResult>;
-  landPackagesSearch(args: LandPackagesSearchArgs): Promise<PackagesSearchResult>;
-  packagesCompare(args: PackagesCompareArgs): Promise<PackagesCompareResult>;
-  packageDetails(args: PackageDetailsArgs): Promise<PackageDetailsResult>;
-  packageVerifyPrice(args: PackageVerifyPriceArgs): Promise<PackageVerifyPriceResult>;
-  ticketsSearch(args?: TicketsSearchArgs): Promise<TicketsSearchOutput>;
-  packageVsTicket(args: PackageVsTicketArgs): Promise<PackageVsTicketAnalysis>;
-  packageExport(args: PackageExportArgs): Promise<PackageExportResult>;
-  formatQuote(args: FormatQuoteArgs): Promise<FormatQuoteResult>;
-  exportAlramlah(args?: ExportAlramlahArgs): Promise<ExportAlramlahResult>;
-  pushAlramlah(args?: PushAlramlahArgs): Promise<PushAlramlahResult>;
+  status(args?: StatusArgs, context?: RpcCallContext): Promise<StatusResult>;
+  inventorySummary(
+    args?: InventorySummaryArgs,
+    context?: RpcCallContext,
+  ): Promise<InventorySummaryResult>;
+  packagesSearch(
+    args?: PackagesSearchArgs,
+    context?: RpcCallContext,
+  ): Promise<PackagesSearchResult>;
+  landPackagesSearch(
+    args: LandPackagesSearchArgs,
+    context?: RpcCallContext,
+  ): Promise<PackagesSearchResult>;
+  packagesCompare(
+    args: PackagesCompareArgs,
+    context?: RpcCallContext,
+  ): Promise<PackagesCompareResult>;
+  packageDetails(
+    args: PackageDetailsArgs,
+    context?: RpcCallContext,
+  ): Promise<PackageDetailsResult>;
+  packageVerifyPrice(
+    args: PackageVerifyPriceArgs,
+    context?: RpcCallContext,
+  ): Promise<PackageVerifyPriceResult>;
+  ticketsSearch(
+    args?: TicketsSearchArgs,
+    context?: RpcCallContext,
+  ): Promise<TicketsSearchOutput>;
+  packageVsTicket(
+    args: PackageVsTicketArgs,
+    context?: RpcCallContext,
+  ): Promise<PackageVsTicketAnalysis>;
+  packageExport(
+    args: PackageExportArgs,
+    context?: RpcCallContext,
+  ): Promise<PackageExportResult>;
+  formatQuote(
+    args: FormatQuoteArgs,
+    context?: RpcCallContext,
+  ): Promise<FormatQuoteResult>;
+  exportAlramlah(
+    args?: ExportAlramlahArgs,
+    context?: RpcCallContext,
+  ): Promise<ExportAlramlahResult>;
+  pushAlramlah(
+    args?: PushAlramlahArgs,
+    context?: RpcCallContext,
+  ): Promise<PushAlramlahResult>;
 }
 
 function shouldDeepExpand(args?: PackagesSearchArgs): boolean {
@@ -427,18 +490,33 @@ export class LocalCore implements Core {
   constructor(private readonly coordinatorPort: number) {}
 
   async status(args?: StatusArgs): Promise<StatusResult> {
+    let cooldown = readSaerCooldownState();
     let cdpReachable = await isCdpUp();
     const autoLoginConfigured = hasAutoLoginCredentials();
     let session: SessionStatus | null = null;
 
-    if ((cdpReachable || autoLoginConfigured) && args?.checkLiveSession !== false) {
-      session = await checkSaerSession();
+    if (
+      !cooldown &&
+      (cdpReachable || autoLoginConfigured) &&
+      args?.checkLiveSession !== false
+    ) {
+      try {
+        session = await checkSaerSession();
+      } catch (err: unknown) {
+        if (!(err instanceof SaerCooldownError)) {
+          throw err;
+        }
+      }
+      // Re-read cooldown state after checkSaerSession() in case auto-login tripped the breaker (E-081)
+      cooldown = readSaerCooldownState();
       cdpReachable = await isCdpUp();
     }
     let hint = autoLoginConfigured
       ? "Dedicated Chrome (:9335) is not running yet. Calling any search tool will launch Chrome and auto-login via ~/.saer-mcp/.env."
       : "Dedicated Chrome (:9335) is not running. Run `npm run login` (or configure ~/.saer-mcp/.env) to sign into https://agent.saer.pk/.";
-    if (cdpReachable && session?.signedIn) {
+    if (cooldown) {
+      hint = `SAER.PK anti-ban cooldown active until ${cooldown.cooldownUntilIso} (status=${String(cooldown.status)}): ${cooldown.reason}`;
+    } else if (cdpReachable && session?.signedIn) {
       hint = `Connected to agent.saer.pk as ${session.agencyName ?? "authenticated agency"}. Ready for read-only search.`;
     } else if (cdpReachable && session?.requires2fa) {
       hint =
@@ -459,6 +537,7 @@ export class LocalCore implements Core {
       autoLoginConfigured,
       checkedAtPkt: formatPktTimestamp(),
       session,
+      cooldown,
       hint,
       ...(args?.includePlaybook ? { playbook: SAER_PLAYBOOK } : {}),
     };
@@ -504,7 +583,22 @@ export class LocalCore implements Core {
       if (/makkah/i.test(h.city) && h.road) makkahRoads.add(h.road);
       if (/madinah/i.test(h.city) && h.road) madinahRoads.add(h.road);
 
-      if (args?.city && !new RegExp(args.city, "i").test(h.city)) continue;
+      if (args?.city) {
+        const targetCity = args.city.trim().toLowerCase();
+        const hCityNorm = h.city.trim().toLowerCase();
+        const matchesCity =
+          targetCity === "makkah"
+            ? /^(?:makkah|mecca|makka)$/.test(hCityNorm) ||
+              hCityNorm.includes("makkah") ||
+              hCityNorm.includes("mecca")
+            : targetCity === "madinah"
+              ? /^(?:madinah|madina|medina)$/.test(hCityNorm) ||
+                hCityNorm.includes("madinah") ||
+                hCityNorm.includes("madina") ||
+                hCityNorm.includes("medina")
+              : hCityNorm.includes(targetCity);
+        if (!matchesCity) continue;
+      }
       if (args?.roadQuery && !matchesRoadQuery(h.road, h.address, args.roadQuery)) continue;
       if (
         args?.maxDistanceMeters !== undefined &&
@@ -514,7 +608,12 @@ export class LocalCore implements Core {
       ) {
         continue;
       }
-      if (args?.walkingOnly && h.shuttle === true) continue;
+      if (
+        args?.walkingOnly &&
+        !isWalkingAccessible(h.shuttle ?? null, h.distance_meters ?? null)
+      ) {
+        continue;
+      }
 
       hotels.push({
         name: h.name,
@@ -546,7 +645,10 @@ export class LocalCore implements Core {
     };
   }
 
-  async packagesSearch(args?: PackagesSearchArgs): Promise<PackagesSearchResult> {
+  async packagesSearch(
+    args?: PackagesSearchArgs,
+    context?: RpcCallContext,
+  ): Promise<PackagesSearchResult> {
     const party = PartyCompositionSchema.parse({
       adults: args?.adults ?? 1,
       childrenWithBed: args?.childrenWithBed ?? 0,
@@ -566,10 +668,19 @@ export class LocalCore implements Core {
     const deep = shouldDeepExpand(args);
 
     if (deep) {
+      const defaultMaxFlights =
+        args?.flightIds && args.flightIds.length > 0
+          ? Math.min(MAX_FLIGHTS_TO_EXPAND_CAP, args.flightIds.length)
+          : DEFAULT_FLIGHTS_TO_EXPAND;
       const expanded = await fetchDeepExpandedCandidates(args ?? {}, {
         billableSeats,
-        maxFlightsToExpand: args?.maxFlightsToExpand ?? 25,
-        refresh: args?.refresh,
+        includeZeroSeats: args?.includeZeroSeats,
+        maxFlightsToExpand: args?.maxFlightsToExpand ?? defaultMaxFlights,
+        flightIds: args?.flightIds,
+        refresh: context?.refreshBoard ?? args?.refresh,
+        refreshPerFlight: args?.refreshPerFlight ?? args?.refresh,
+        refreshMarkup: context?.refreshMarkup,
+        signal: context?.signal,
       });
       const ranked = rankUmrahPackages(
         expanded.candidates,
@@ -580,7 +691,7 @@ export class LocalCore implements Core {
       );
       const truncationWarning =
         expanded.flightsEligible > expanded.flightsExpanded
-          ? `Expanded ${expanded.flightsExpanded} of ${expanded.flightsEligible} eligible flights. Narrow dates or raise maxFlightsToExpand to scan the remaining flights.`
+          ? `Expanded ${expanded.flightsExpanded} of ${expanded.flightsEligible} eligible flights. Narrow dates, pass flightIds, or raise maxFlightsToExpand (max ${MAX_FLIGHTS_TO_EXPAND_CAP}) to scan the remaining flights.`
           : undefined;
       return {
         fetchedAtPkt: expanded.fetchedAtPkt,
@@ -591,13 +702,18 @@ export class LocalCore implements Core {
         deepExpanded: true,
         flightsExpanded: expanded.flightsExpanded,
         flightsEligible: expanded.flightsEligible,
+        expandedFlightIds: expanded.expandedFlightIds,
+        failedFlightIds: expanded.failedFlightIds,
         ...(truncationWarning ? { truncationWarning } : {}),
         sourceUrl: expanded.sourceUrl,
         ...ranked,
       };
     }
 
-    const data = await fetchFlightBoardCandidates({ refresh: args?.refresh });
+    const data = await fetchFlightBoardCandidates({
+      refresh: context?.refreshBoard ?? args?.refresh,
+      refreshMarkup: context?.refreshMarkup,
+    });
     const ranked = rankUmrahPackages(
       data.candidates,
       args ?? {},
@@ -620,21 +736,26 @@ export class LocalCore implements Core {
 
   async landPackagesSearch(
     args: LandPackagesSearchArgs,
+    context?: RpcCallContext,
   ): Promise<PackagesSearchResult> {
-    const data = await fetchLandPackages({
-      landingCity: args.landingCity,
-      returnFromCity: args.returnFromCity,
-      departureDate: args.departureDate,
-      returnDate: args.returnDate,
-      makkahNights: args.makkahNights,
-      madinahNights: args.madinahNights,
-      adults: args.adults,
-      childrenWithBed: args.childrenWithBed,
-      childrenWithoutBed: args.childrenWithoutBed,
-      infants: args.infants,
-      isSharing: args.isSharing,
-      rooms: args.rooms,
-    });
+    const data = await fetchLandPackages(
+      {
+        landingCity: args.landingCity,
+        returnFromCity: args.returnFromCity,
+        departureDate: args.departureDate,
+        returnDate: args.returnDate,
+        makkahNights: args.makkahNights,
+        madinahNights: args.madinahNights,
+        adults: args.adults,
+        childrenWithBed: args.childrenWithBed,
+        childrenWithoutBed: args.childrenWithoutBed,
+        infants: args.infants,
+        isSharing: args.isSharing,
+        rooms: args.rooms,
+        roomTypes: args.roomTypes,
+      },
+      { refreshMarkup: context?.refreshMarkup },
+    );
 
     const party = PartyCompositionSchema.parse({
       adults: args.adults,
@@ -680,16 +801,27 @@ export class LocalCore implements Core {
   private async resolveCandidatesByIds(packageIds: string[]) {
     const summary = await fetchFlightBoardCandidates();
     const byId = new Map(summary.candidates.map((c) => [c.packageId, c]));
-    const missingFlightIds = new Set<string>();
-    for (const pid of packageIds) {
-      if (!byId.has(pid) && pid.includes("#")) {
-        const fid = pid.split("#")[0];
-        if (fid) missingFlightIds.add(fid);
+    const normalizedIds = packageIds.map((pid) =>
+      pid.startsWith("saer:") ? pid.slice(5) : pid,
+    );
+    const flightsToHydrate = new Set<string>();
+    for (const pid of normalizedIds) {
+      if (!pid.includes("#")) continue;
+      const fid = pid.split("#")[0];
+      if (!fid || fid === "without_flight") continue;
+      // Always hydrate deep rows when ID is missing from summary OR positional (#idx) so summary #1 cannot shadow deep rows (E-066)
+      if (!byId.has(pid) || /#\d+$/.test(pid)) {
+        flightsToHydrate.add(fid);
       }
     }
-    for (const fid of missingFlightIds) {
-      const full = await fetchFullRowsForFlight(fid).catch(() => null);
-      if (full) {
+    for (const fid of flightsToHydrate) {
+      const full = await fetchFullRowsForFlight(fid, {
+        refreshMarkup: false,
+      }).catch((err: unknown) => {
+        if (err instanceof SaerCooldownError) throw err;
+        return null;
+      });
+      if (full && full.candidates.length > 0) {
         for (const c of full.candidates) {
           byId.set(c.packageId, c);
         }
@@ -698,7 +830,7 @@ export class LocalCore implements Core {
     return {
       fetchedAtPkt: summary.fetchedAtPkt,
       portalMarkupUmrahPkr: summary.portalMarkupUmrahPkr,
-      candidates: packageIds
+      candidates: normalizedIds
         .map((id) => byId.get(id))
         .filter((c): c is NonNullable<typeof c> => Boolean(c)),
     };
@@ -862,7 +994,10 @@ export class LocalCore implements Core {
     };
   }
 
-  async exportAlramlah(args?: ExportAlramlahArgs): Promise<ExportAlramlahResult> {
+  async exportAlramlah(
+    args?: ExportAlramlahArgs,
+    context?: RpcCallContext,
+  ): Promise<ExportAlramlahResult> {
     const explicitIds = [
       ...new Set([
         ...(args?.optionIds ?? []),
@@ -874,13 +1009,23 @@ export class LocalCore implements Core {
 
     const packages: NormalizedUmrahOption[] = [];
     const tickets: NormalizedGroupTicket[] = [];
-    let portalMarkupStrippedPkr: number | undefined;
+    let portalMarkupDetectedPkr: number | undefined;
+    let boardFetchedInCall = false;
+    let markupFetchedInCall = false;
+    let expandedFlightIds: string[] | undefined;
+    let failedFlightIds: string[] | undefined;
+    let ticketsComplete = true;
+
+    const includeZeroSeats =
+      args?.includeZeroSeats ?? args?.packageFilters?.includeZeroSeats ?? true;
 
     if (explicitIds.length > 0) {
       const resolved = await this.resolveCandidatesByIds(explicitIds);
+      boardFetchedInCall = true;
+      markupFetchedInCall = true;
       const ranked = rankUmrahPackages(
         resolved.candidates,
-        { limit: 0 },
+        { limit: 0, includeZeroSeats },
         PartyCompositionSchema.parse({}),
         MarkupOptionsSchema.parse({
           markupPkr: args?.markupPkr ?? 0,
@@ -894,7 +1039,7 @@ export class LocalCore implements Core {
         );
       }
       for (const m of ranked.matches) packages.push(m);
-      portalMarkupStrippedPkr = resolved.portalMarkupUmrahPkr;
+      portalMarkupDetectedPkr = resolved.portalMarkupUmrahPkr;
     } else if (args?.includePackages !== false) {
       const mode =
         args?.mode ?? (args?.landSearch ? "without_flight" : "all_flights");
@@ -902,24 +1047,50 @@ export class LocalCore implements Core {
       if (mode === "all_flights" || mode === "both") {
         const effectiveExpandAllRows =
           args?.packageFilters?.expandAllRows ?? args?.expandAllRows;
+        const effectiveFlightIds =
+          args?.packageFilters?.flightIds ?? args?.flightIds;
         const effectiveMaxFlightsToExpand =
           args?.packageFilters?.maxFlightsToExpand ??
           args?.maxFlightsToExpand ??
-          (effectiveExpandAllRows === true ? 0 : undefined);
+          (effectiveExpandAllRows === true ? MAX_FLIGHTS_TO_EXPAND_CAP : undefined);
+        const isTargetedPhase2 =
+          Boolean(effectiveFlightIds && effectiveFlightIds.length > 0) &&
+          isBoardCacheFresh();
+
         const searchArgs: PackagesSearchArgs = {
           ...(args ?? {}),
           ...(args?.packageFilters ?? {}),
+          includeZeroSeats,
           ...(effectiveExpandAllRows !== undefined
             ? { expandAllRows: effectiveExpandAllRows }
+            : {}),
+          ...(effectiveFlightIds !== undefined
+            ? { flightIds: effectiveFlightIds }
             : {}),
           ...(effectiveMaxFlightsToExpand !== undefined
             ? { maxFlightsToExpand: effectiveMaxFlightsToExpand }
             : {}),
+          ...(isTargetedPhase2
+            ? {
+                refresh: false,
+                refreshPerFlight: args?.refreshPerFlight ?? args?.refresh ?? true,
+              }
+            : {}),
           limit: args?.packageFilters?.limit ?? args?.limit ?? 0,
         };
-        const res = await this.packagesSearch(searchArgs);
+        const res = await this.packagesSearch(searchArgs, {
+          signal: context?.signal,
+          refreshBoard: isTargetedPhase2 ? false : args?.refresh,
+          refreshMarkup: isTargetedPhase2 ? false : args?.refresh,
+        });
+        boardFetchedInCall = true;
+        markupFetchedInCall = true;
+        if (res.deepExpanded) {
+          expandedFlightIds = res.expandedFlightIds ?? [];
+          failedFlightIds = res.failedFlightIds ?? [];
+        }
         for (const m of res.matches) packages.push(m);
-        portalMarkupStrippedPkr = res.portalMarkupDetectedPkr;
+        portalMarkupDetectedPkr = res.portalMarkupDetectedPkr;
       }
 
       if (mode === "without_flight" || mode === "both") {
@@ -965,33 +1136,51 @@ export class LocalCore implements Core {
           );
         }
         if (landArgs) {
-          const landRes = await this.landPackagesSearch({
-            ...landArgs,
-            limit: landArgs.limit ?? args?.limit ?? 0,
-          });
+          const landRes = await this.landPackagesSearch(
+            {
+              ...landArgs,
+              limit: landArgs.limit ?? args?.limit ?? 0,
+            },
+            {
+              signal: context?.signal,
+              refreshMarkup: !markupFetchedInCall && Boolean(args?.refresh),
+            },
+          );
+          markupFetchedInCall = true;
           for (const m of landRes.matches) packages.push(m);
-          if (portalMarkupStrippedPkr === undefined) {
-            portalMarkupStrippedPkr = landRes.portalMarkupDetectedPkr;
+          if (portalMarkupDetectedPkr === undefined) {
+            portalMarkupDetectedPkr = landRes.portalMarkupDetectedPkr;
           }
         }
       }
     }
 
     if (args?.includeTickets === true || args?.ticketFilters !== undefined) {
+      const wantsTicketRefresh = Boolean(
+        args?.ticketFilters?.refresh ?? args?.refresh,
+      );
       const tixRes = await searchGroupTickets({
         ...(args?.ticketFilters ?? {}),
+        includeZeroSeats:
+          args?.ticketFilters?.includeZeroSeats ?? includeZeroSeats,
         limit: args?.ticketFilters?.limit ?? 0,
-        refresh: args?.ticketFilters?.refresh ?? args?.refresh,
+        refresh: wantsTicketRefresh,
+        refreshMarkup: !markupFetchedInCall && wantsTicketRefresh,
       });
+      markupFetchedInCall = true;
+      ticketsComplete = tixRes.ticketsComplete;
       for (const t of tixRes.matches) tickets.push(t);
-      if (portalMarkupStrippedPkr === undefined) {
-        portalMarkupStrippedPkr = tixRes.portalMarkupDetectedPkr;
+      if (portalMarkupDetectedPkr === undefined) {
+        portalMarkupDetectedPkr = tixRes.portalMarkupDetectedPkr;
       }
     }
 
     let calculatorCatalog: AlRamlahVendorSyncCalculatorCatalogV2 | undefined;
     if (args?.includeCalculatorCatalog === true) {
-      const hotelsMap = await getCachedOrLiveBoardHotels({ refresh: args.refresh });
+      const hotelsMap = await getCachedOrLiveBoardHotels({
+        refresh: !boardFetchedInCall && Boolean(args.refresh),
+        refreshMarkup: !markupFetchedInCall && Boolean(args.refresh),
+      });
       calculatorCatalog = {
         hotels: mapBoardHotelsToCalculatorCatalog(hotelsMap),
       };
@@ -1000,8 +1189,10 @@ export class LocalCore implements Core {
     const payload = buildAlRamlahVendorSyncV2({
       packages,
       tickets,
-      portalMarkupStrippedPkr,
+      portalMarkupDetectedPkr,
+      rawAlreadyNet: isSaerRawAlreadyNet(),
       groupByFlightMatrix: args?.groupByFlightMatrix === true,
+      deduplicatePhysicalFlights: args?.deduplicatePhysicalFlights === true,
       ...(calculatorCatalog ? { calculatorCatalog } : {}),
     });
 
@@ -1015,12 +1206,18 @@ export class LocalCore implements Core {
       packageCount: payload.packages.length,
       totalHotelOptionsCount,
       ticketCount: payload.tickets.length,
+      ...(expandedFlightIds !== undefined ? { expandedFlightIds } : {}),
+      ...(failedFlightIds !== undefined ? { failedFlightIds } : {}),
+      ticketsComplete,
       payload,
     };
   }
 
-  async pushAlramlah(args?: PushAlramlahArgs): Promise<PushAlramlahResult> {
-    const exported = await this.exportAlramlah(args);
+  async pushAlramlah(
+    args?: PushAlramlahArgs,
+    context?: RpcCallContext,
+  ): Promise<PushAlramlahResult> {
+    const exported = await this.exportAlramlah(args, context);
     const pushed = await pushAlRamlahVendorSync(exported.payload);
     return {
       ...pushed,

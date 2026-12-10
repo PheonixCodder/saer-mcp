@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import {
   createServer,
   type IncomingMessage,
@@ -8,8 +8,9 @@ import {
 } from "node:http";
 import { join } from "node:path";
 import { z } from "zod";
-import { shapes, type Core } from "./core.js";
-import { HOME_DIR } from "./platform.js";
+import { shapes, type Core, type RpcCallContext } from "./core.js";
+import { HOME_DIR, writeFileAtomicSync } from "./platform.js";
+import { SaerCooldownError } from "./site/pacing.js";
 
 export const DEFAULT_PORT = Number(process.env.SAER_MCP_PORT ?? 8789);
 export const TOKEN_FILE = join(HOME_DIR, "token");
@@ -22,6 +23,22 @@ export interface CoordinatorHandle {
   server?: Server;
   close: () => Promise<void>;
 }
+
+const RPC_METHODS: Readonly<Record<keyof Core, true>> = {
+  status: true,
+  inventorySummary: true,
+  packagesSearch: true,
+  landPackagesSearch: true,
+  packagesCompare: true,
+  packageDetails: true,
+  packageVerifyPrice: true,
+  ticketsSearch: true,
+  packageVsTicket: true,
+  packageExport: true,
+  formatQuote: true,
+  exportAlramlah: true,
+  pushAlramlah: true,
+};
 
 const sendJson = (res: ServerResponse, code: number, data: unknown): void => {
   res.writeHead(code, {
@@ -71,38 +88,91 @@ export async function startCoordinatorServer(
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 
   const server = createServer(async (req, res) => {
+    const abortController = new AbortController();
+    let requestCompleted = false;
+    const onAborted = () => {
+      if (!requestCompleted) {
+        abortController.abort(new Error("RPC client aborted request."));
+      }
+    };
+    const onResClose = () => {
+      if (!requestCompleted && !res.writableEnded) {
+        abortController.abort(
+          new Error("RPC client disconnected before response completed."),
+        );
+      }
+    };
+    req.on("aborted", onAborted);
+    res.on("close", onResClose);
+
     try {
       if (!allowedHosts.has(req.headers.host ?? "")) {
+        requestCompleted = true;
         return sendJson(res, 403, { error: "Forbidden host header." });
       }
       const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
 
       if (req.method === "GET" && url.pathname === "/api/health") {
+        requestCompleted = true;
         return sendJson(res, 200, { name: "saer-mcp", version: "0.1.0" });
       }
 
       const rawHeader = req.headers["x-saer-token"];
       const providedToken = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
       if (!tokensMatch(token, providedToken)) {
+        requestCompleted = true;
         return sendJson(res, 401, { error: "Missing or invalid x-saer-token." });
       }
 
-      const method = url.pathname.match(/^\/api\/(\w+)$/)?.[1] as
-        | keyof Core
-        | undefined;
-      if (req.method === "POST" && method && typeof core[method] === "function") {
+      const rawMethod = url.pathname.match(/^\/api\/(\w+)$/)?.[1];
+      if (
+        req.method === "POST" &&
+        rawMethod &&
+        Object.hasOwn(RPC_METHODS, rawMethod)
+      ) {
+        const method = rawMethod as keyof Core;
+        if (typeof core[method] !== "function") {
+          requestCompleted = true;
+          return sendJson(res, 404, { error: "Endpoint not found." });
+        }
         const raw = (await readBody(req, 1024 * 1024)).toString("utf8") || "{}";
         const rawShapes = shapes as Record<string, z.ZodRawShape | undefined>;
         const shape = rawShapes[method];
         const parsedArgs = shape
           ? z.object(shape).parse(JSON.parse(raw))
           : undefined;
-        const fn = core[method] as (arg: unknown) => Promise<unknown>;
-        return sendJson(res, 200, await fn.call(core, parsedArgs));
+        const fn = core[method] as (
+          arg: unknown,
+          context?: RpcCallContext,
+        ) => Promise<unknown>;
+        const result = await fn.call(core, parsedArgs, {
+          signal: abortController.signal,
+        });
+        requestCompleted = true;
+        if (!res.writableEnded && !abortController.signal.aborted) {
+          return sendJson(res, 200, result);
+        }
+        return;
       }
 
-      sendJson(res, 404, { error: "Endpoint not found." });
+      requestCompleted = true;
+      if (!res.writableEnded) {
+        sendJson(res, 404, { error: "Endpoint not found." });
+      }
     } catch (err: unknown) {
+      requestCompleted = true;
+      if (res.writableEnded) return;
+      if (err instanceof SaerCooldownError) {
+        const httpStatus = typeof err.status === "number" ? err.status : 429;
+        sendJson(res, 429, {
+          error: `HTTP ${httpStatus}: ${err.message}`,
+          code: "COOLDOWN_ACTIVE",
+          httpStatus,
+          cooldownUntilIso: err.cooldownUntilIso,
+          reason: err.reason,
+        });
+        return;
+      }
       const message =
         err instanceof z.ZodError
           ? err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")
@@ -110,6 +180,9 @@ export async function startCoordinatorServer(
             ? err.message
             : String(err);
       sendJson(res, 400, { error: message });
+    } finally {
+      req.off("aborted", onAborted);
+      res.off("close", onResClose);
     }
   });
 
@@ -125,8 +198,17 @@ export async function startCoordinatorServer(
     allowedHosts.add(`127.0.0.1:${actualPort}`);
     allowedHosts.add(`localhost:${actualPort}`);
 
-    mkdirSync(HOME_DIR, { recursive: true });
-    writeFileSync(tokenFile, token, { mode: 0o600 });
+    writeFileAtomicSync(tokenFile, token, 0o600);
+
+    const removeOwnedToken = (): void => {
+      try {
+        if (existsSync(tokenFile) && readFileSync(tokenFile, "utf8").trim() === token) {
+          unlinkSync(tokenFile);
+        }
+      } catch {
+        // Ignore cleanup errors on exit
+      }
+    };
 
     return {
       role: "owner",
@@ -134,6 +216,8 @@ export async function startCoordinatorServer(
       server,
       close: () =>
         new Promise<void>((resolve) => {
+          removeOwnedToken();
+          server.closeIdleConnections();
           server.close(() => resolve());
         }),
     };
@@ -143,7 +227,7 @@ export async function startCoordinatorServer(
     const health = (await fetch(`http://127.0.0.1:${port}/api/health`, {
       signal: AbortSignal.timeout(2_500),
     }).then(
-      (r) => r.json(),
+      async (r) => (r.ok ? (r.json() as Promise<{ name?: string }>) : null),
       () => null,
     )) as { name?: string } | null;
 
@@ -156,5 +240,5 @@ export async function startCoordinatorServer(
     await new Promise((r) => setTimeout(r, 800));
   }
 
-  return { role: "client", port, close: async () => undefined };
+  return { role: "none", port, close: async () => undefined };
 }

@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 
+export const DEFAULT_MAX_COMPLETED_TASKS = 50;
+export const DEFAULT_COMPLETED_TTL_MS = 15 * 60 * 1000;
+
 export interface TrackedTask {
   task_id: string;
   tool: string;
@@ -9,13 +12,60 @@ export interface TrackedTask {
   error?: string;
 }
 
-export class TaskTracker {
-  private readonly tasks = new Map<string, TrackedTask>();
+interface InternalTrackedTask {
+  task: TrackedTask;
+  completedAtMs?: number;
+}
 
-  constructor(private readonly patienceMs: number = 45_000) {}
+export class TaskTracker {
+  private readonly tasks = new Map<string, InternalTrackedTask>();
+  private readonly maxCompleted: number;
+  private readonly completedTtlMs: number;
+  private readonly nowFn: () => number;
+
+  constructor(
+    private readonly patienceMs: number = 45_000,
+    options?: {
+      maxCompleted?: number;
+      completedTtlMs?: number;
+      nowFn?: () => number;
+    },
+  ) {
+    this.maxCompleted = Math.max(1, options?.maxCompleted ?? DEFAULT_MAX_COMPLETED_TASKS);
+    this.completedTtlMs = Math.max(1, options?.completedTtlMs ?? DEFAULT_COMPLETED_TTL_MS);
+    this.nowFn = options?.nowFn ?? Date.now;
+  }
+
+  private pruneCompletedTasks(): void {
+    const nowMs = this.nowFn();
+    const completedEntries: Array<{ id: string; completedAtMs: number }> = [];
+
+    for (const [id, entry] of this.tasks) {
+      if (entry.task.status === "running") continue;
+      const doneAt = entry.completedAtMs ?? nowMs;
+      if (nowMs - doneAt > this.completedTtlMs) {
+        this.tasks.delete(id);
+      } else {
+        completedEntries.push({ id, completedAtMs: doneAt });
+      }
+    }
+
+    if (completedEntries.length > this.maxCompleted) {
+      completedEntries.sort((a, b) => a.completedAtMs - b.completedAtMs);
+      const excess = completedEntries.length - this.maxCompleted;
+      for (let i = 0; i < excess; i++) {
+        const oldest = completedEntries[i];
+        if (oldest) this.tasks.delete(oldest.id);
+      }
+    }
+  }
 
   listSummaries(): Omit<TrackedTask, "result">[] {
-    return [...this.tasks.values()].map(({ result: _result, ...rest }) => rest);
+    this.pruneCompletedTasks();
+    return [...this.tasks.values()].map(({ task }) => {
+      const { result: _result, ...rest } = task;
+      return rest;
+    });
   }
 
   async runPatient<T>(tool: string, work: Promise<T>): Promise<T | {
@@ -23,21 +73,27 @@ export class TaskTracker {
     task_id: string;
     note: string;
   }> {
+    this.pruneCompletedTasks();
     const task: TrackedTask = {
       task_id: `task-${randomUUID().slice(0, 8)}`,
       tool,
-      started: new Date().toISOString(),
+      started: new Date(this.nowFn()).toISOString(),
       status: "running",
     };
+    const entry: InternalTrackedTask = { task };
 
     const settled = work.then(
       (result) => {
         task.status = "done";
         task.result = result;
+        entry.completedAtMs = this.nowFn();
+        this.pruneCompletedTasks();
       },
       (err: unknown) => {
         task.status = "failed";
         task.error = err instanceof Error ? err.message : String(err);
+        entry.completedAtMs = this.nowFn();
+        this.pruneCompletedTasks();
       },
     );
 
@@ -56,7 +112,7 @@ export class TaskTracker {
       return work;
     }
 
-    this.tasks.set(task.task_id, task);
+    this.tasks.set(task.task_id, entry);
     return {
       still_working: true,
       task_id: task.task_id,
@@ -72,6 +128,7 @@ export class TaskTracker {
     finished: boolean;
     tasks: (TrackedTask | { task_id: string; status: "unknown"; note: string })[];
   }> {
+    this.pruneCompletedTasks();
     const ids =
       taskIds && taskIds.length > 0
         ? taskIds
@@ -80,20 +137,21 @@ export class TaskTracker {
     const deadline = Date.now() + Math.min(timeoutSeconds * 1_000, maxWaitMs);
     while (
       Date.now() < deadline &&
-      ids.some((id) => this.tasks.get(id)?.status === "running")
+      ids.some((id) => this.tasks.get(id)?.task.status === "running")
     ) {
       await new Promise((r) => setTimeout(r, 200));
     }
 
     const resolved = ids.map(
       (id) =>
-        this.tasks.get(id) ?? {
+        this.tasks.get(id)?.task ?? {
           task_id: id,
           status: "unknown" as const,
           note: "This saer-mcp process restarted since that task_id was issued.",
         },
     );
     const finished = resolved.every((t) => t.status !== "running");
+    this.pruneCompletedTasks();
     return { finished, tasks: resolved };
   }
 }

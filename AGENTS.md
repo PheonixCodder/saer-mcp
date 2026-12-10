@@ -5,7 +5,7 @@
 - **Root (`c:\dev\saer-mcp`)**: Primary TypeScript ESM repository root (`src/`, `tests/`, `scripts/`, `docs/`, `.agents/skills/`).
 - **`services/` & `how-to-use/`**: Gitignored local reference clones (`services/flow-mcp/`) and SAER.PK walkthrough videos (`how-to-use/`).
 - **`.agents/` & `.mcp.json`**: Workspace skill mount ([.agents/skills.json](.agents/skills.json) -> `.agents/skills/` with 11 skills) and multi-harness MCP configs (`.mcp.json`, `.gemini/settings.json`, `.agents/plugins/saer-workspace/`).
-- **`~/.saer-mcp/` (Outside Git)**: Isolated Chrome user profile (`chrome-profile/`), optional local auto-login credentials (`.env` with `SAER_EMAIL` / `SAER_PASSWORD`), per-run owner coordinator token (`token`, `0600`), and native export downloads (`exports/`).
+- **`~/.saer-mcp/` (Outside Git)**: Isolated Chrome user profile (`chrome-profile/`), optional local auto-login credentials (`.env` with `SAER_EMAIL` / `SAER_PASSWORD`), per-run owner coordinator token (`token`, `0600`), persistent 60-minute anti-ban circuit breaker lock (`cooldown.json`), and native export downloads (`exports/`).
 
 ## Stack
 
@@ -24,7 +24,7 @@
 ## Context-Driven & Spec-Driven Orchestration (CDD + SDD)
 
 1. **Ground Truth First**:
-   - Check [docs/CONSTITUTION.md](docs/CONSTITUTION.md) (`CONST-*` non-negotiables), [docs/OWNER_DECISIONS.md](docs/OWNER_DECISIONS.md) (`OD-01`–`OD-07`), [docs/INDEX.md](docs/INDEX.md) (Capability Atlas), [PRODUCT.md](PRODUCT.md), and [docs/journal/PROMPT_LEDGER.md](docs/journal/PROMPT_LEDGER.md).
+   - Check [docs/CONSTITUTION.md](docs/CONSTITUTION.md) (`CONST-*` non-negotiables), [docs/OWNER_DECISIONS.md](docs/OWNER_DECISIONS.md) (`OD-01`–`OD-08`), [docs/INDEX.md](docs/INDEX.md) (Capability Atlas), [PRODUCT.md](PRODUCT.md), and [docs/journal/PROMPT_LEDGER.md](docs/journal/PROMPT_LEDGER.md).
 2. **Lifecycle & Deterministic Gates**:
    - **Prompt Recording (`CONST-CDD-01`)**: Record every user prompt and task outcome in [docs/journal/PROMPT_LEDGER.md](docs/journal/PROMPT_LEDGER.md) via [prompt-ledger](.agents/skills/prompt-ledger/).
    - `/scope` -> Tracks ordered vertical slices in [docs/scope/scope.md](docs/scope/scope.md).
@@ -56,7 +56,7 @@ npm start             # Start saer-mcp stdio server (MCP tools + saer://playbook
 ## Specs, Journal & Governance Artifacts
 
 - **Constitution & Invariants (`CONST-*`)**: [docs/CONSTITUTION.md](docs/CONSTITUTION.md)
-- **Ratified Owner Decisions (`OD-01`–`OD-07`)**: [docs/OWNER_DECISIONS.md](docs/OWNER_DECISIONS.md)
+- **Ratified Owner Decisions (`OD-01`–`OD-08`)**: [docs/OWNER_DECISIONS.md](docs/OWNER_DECISIONS.md)
 - **Capability-to-Code-to-Test Atlas**: [docs/INDEX.md](docs/INDEX.md)
 - **Product Truth**: [PRODUCT.md](PRODUCT.md)
 - **Living Scope & Spec Template**: [docs/scope/scope.md](docs/scope/scope.md) & [docs/specs/_TEMPLATE.md](docs/specs/_TEMPLATE.md)
@@ -69,10 +69,11 @@ npm start             # Start saer-mcp stdio server (MCP tools + saer://playbook
 - **Client Wholesale Redaction vs. Agency B2B Sync (`CONST-SEC-03`, `OD-07`)**: Strip `saerNetPkr`, portal markup internals, and `saer.pk` / `Saer Karo` supplier branding from all client-facing WhatsApp quotes (`saer_format_quote`); agency-internal `saer_export_alramlah` v2 & `saer_push_alramlah` emit `al-ramlah-vendor-sync/v2` `trueNetPkr` exclusively to Al Ramlah Travels' allowlisted `/api/admin/vendor-sync`.
 - **100% Zod & Strict TypeScript (`CONST-SEC-04`)**: Validate every MCP input, HTTP payload, and scraped record with `zod`; `0` `any`, `@ts-ignore`, `@ts-expect-error`, or `eslint-disable`. Clean `stdout` (stderr logging only).
 - **Portal Markup Stripping & Family Math (`CONST-DOM-01`..`02`)**: Detect and strip active `Profile > Markup` to compute true `saerNetPkr`, preserve `"On Request"` / `"Fare on request"` on missing tiers & infants, and count `Adults + Children (with/without bed)` for flight seats (`Infants = 0` seats/beds).
+- **Anti-Ban Pacing & 60-Minute Circuit Breaker (`CONST-SEC-06`, `OD-08` / Al Ramlah `CONST-SYNC-02` / `OD-13`)**: Strictly enforce `concurrency = 1` sequential portal calls (`0` parallel workers, `0` `Promise.all` API bursts), randomized human jitter (`4–8s` standard API, `8–14s` deep `?flight=` expansion; `0ms` default under `VITEST` unless explicitly testing pacing), hard cap `maxFlightsToExpand <= 15` (`default 5`, `0` banned by Zod), prioritized `flightIds` batch filter (`max 15`), and **0 automatic retries** on HTTP `429/403/502/503/504` or CAPTCHA/2FA challenges — immediately tripping persistent `~/.saer-mcp/cooldown.json` for 60 minutes (`SaerCooldownError`, surfaced on `saer_status.cooldown`).
 
 ## Agent skills (`.agents/skills/`)
 
 - **SDD & CDD Workflow (`jsmastery-pro/skills`)**: [scope](.agents/skills/scope/), [architect](.agents/skills/architect/), [audit](.agents/skills/audit/), [develop](.agents/skills/develop/), [check](.agents/skills/check/), [test](.agents/skills/test/), [debug](.agents/skills/debug/), [document](.agents/skills/document/), [sync](.agents/skills/sync/)
 - **SAER.PK Domain & Governance**: [saer-portal-dom](.agents/skills/saer-portal-dom/), [prompt-ledger](.agents/skills/prompt-ledger/)
 
-_Synchronized through Slice 10 (`Spec 0011`, Session 02)._
+_Synchronized through Slice 11 (`Spec 0012` / Al Ramlah `Spec 0044`, Session 03)._

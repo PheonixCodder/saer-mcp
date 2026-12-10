@@ -19,6 +19,11 @@ function toJsonContent(value: unknown) {
 async function main(): Promise<void> {
   const localCore = new LocalCore(DEFAULT_PORT);
   const coord = await startCoordinatorServer(localCore, { port: DEFAULT_PORT });
+  if (coord.role === "none") {
+    throw new Error(
+      `Port ${coord.port} is already occupied by an unresponsive or non-saer-mcp process; refusing uncoordinated startup.`,
+    );
+  }
   const core: Core =
     coord.role === "client" ? new RemoteCore(coord.port) : localCore;
 
@@ -232,7 +237,7 @@ async function main(): Promise<void> {
     {
       title: "Export Packages & Tickets to Al Ramlah Vendor Sync v2 JSON",
       description:
-        "Exports normalized SAER.PK Umrah packages (All flights & Without flight), Group Air Tickets, optional compact Flight-Matrix grouping (groupByFlightMatrix: true), and Haramain hotel directory (includeCalculatorCatalog: true) into al-ramlah-vendor-sync/v2 JSON. Supports maxFlightsToExpand: 0 for all 285+ flights.",
+        "Exports normalized SAER.PK Umrah packages (All flights & Without flight), Group Air Tickets, optional compact Flight-Matrix grouping (groupByFlightMatrix: true), and Haramain hotel directory (includeCalculatorCatalog: true) into al-ramlah-vendor-sync/v2 JSON. Enforces concurrency = 1 paced expansion capped at maxFlightsToExpand (1..15, default 5) or exact flightIds (max 15).",
       inputSchema: shapes.exportAlramlah,
     },
     async (args) =>

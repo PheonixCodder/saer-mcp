@@ -13,6 +13,26 @@ function fmtPkr(amount: number | null): string {
   return amount === null ? "On Request" : `PKR ${Math.round(amount).toLocaleString("en-US")}`;
 }
 
+function formatDistanceWithAccess(
+  distanceMeters: number | null,
+  shuttle: boolean | null,
+): string {
+  if (distanceMeters === null) return "";
+  if (shuttle === true) return ` (${distanceMeters}m · Shuttle)`;
+  if (shuttle === false || distanceMeters <= 900) return ` (${distanceMeters}m walk)`;
+  return ` (${distanceMeters}m)`;
+}
+
+function resolveRetailInfantPkr(ticket: NormalizedGroupTicket): number | null {
+  if (ticket.retailInfantPkr !== undefined && ticket.retailInfantPkr !== null) {
+    return ticket.retailInfantPkr;
+  }
+  if (ticket.infantNetPkr !== null && ticket.infantNetPkr > 0) {
+    return Math.round(ticket.infantNetPkr + 2_500);
+  }
+  return null;
+}
+
 /**
  * Generates a strictly client-safe WhatsApp quote for an Umrah Package (CONST-SEC-03).
  * Emits ONLY retail PKR figures — zero wholesale net rates, zero portal markup, zero SAER.PK branding.
@@ -45,6 +65,10 @@ export function formatUmrahWhatsAppQuote(
     ``,
     `*Package Rates (Per Adult):*`,
     `• Sharing: ${fmtPkr(pkg.tiers.sharing.retailPerAdultPkr)}`,
+    ...(pkg.tiers.quint?.retailPerAdultPkr !== undefined &&
+    pkg.tiers.quint.retailPerAdultPkr !== null
+      ? [`• Quint: ${fmtPkr(pkg.tiers.quint.retailPerAdultPkr)}`]
+      : []),
     `• Quad: ${fmtPkr(pkg.tiers.quad.retailPerAdultPkr)}`,
     `• Triple: ${fmtPkr(pkg.tiers.triple.retailPerAdultPkr)}`,
     `• Double: ${fmtPkr(pkg.tiers.double.retailPerAdultPkr)}`,
@@ -100,12 +124,13 @@ export function formatTicketWhatsAppQuote(
     lines.push(`*Meal:* ${ticket.mealIncluded ? "Included" : "Not included"}`);
   }
 
+  const retailInfantPkr = resolveRetailInfantPkr(ticket);
   lines.push(
     ``,
     `*Fare:*`,
     `• Adult: ${fmtPkr(ticket.retailAdultPkr)}`,
     `• Child (2–11 yrs): ${fmtPkr(ticket.retailChildPkr)}`,
-    `• Infant (<2 yrs): ${ticket.infantFareStatus === "priced" ? fmtPkr(ticket.infantNetPkr) : "Fare on Request"}`,
+    `• Infant (<2 yrs): ${ticket.infantFareStatus === "priced" && retailInfantPkr !== null ? fmtPkr(retailInfantPkr) : "Fare on Request"}`,
   );
 
   if (options?.customNote) {
@@ -130,20 +155,35 @@ export function formatMultiUmrahWhatsAppQuote(
   ];
 
   packages.forEach((pkg, idx) => {
+    const tierParts = [
+      `Sharing ${fmtPkr(pkg.tiers.sharing.retailPerAdultPkr)}`,
+      ...(pkg.tiers.quint?.retailPerAdultPkr !== undefined &&
+      pkg.tiers.quint.retailPerAdultPkr !== null
+        ? [`Quint ${fmtPkr(pkg.tiers.quint.retailPerAdultPkr)}`]
+        : []),
+      `Quad ${fmtPkr(pkg.tiers.quad.retailPerAdultPkr)}`,
+      `Triple ${fmtPkr(pkg.tiers.triple.retailPerAdultPkr)}`,
+      `Double ${fmtPkr(pkg.tiers.double.retailPerAdultPkr)}`,
+    ];
     lines.push(
       ``,
       `*Option ${idx + 1}: ${pkg.packageDays} Days · ${pkg.airline} (${pkg.routeSummary})*`,
       `• *Dates:* ${pkg.departureDate}${pkg.returnDate ? ` to ${pkg.returnDate}` : ""}`,
-      `• *Makkah (${pkg.makkahNights}N):* ${pkg.makkahHotelName ?? "Selected Hotel"}${pkg.makkahDistanceMeters !== null ? ` (${pkg.makkahDistanceMeters}m${pkg.makkahShuttle ? " · Shuttle" : " walk"})` : ""}${pkg.makkahRoad ? ` · ${pkg.makkahRoad}` : ""}`,
-      `• *Madinah (${pkg.madinahNights}N):* ${pkg.madinahHotelName ?? "Selected Hotel"}${pkg.madinahDistanceMeters !== null ? ` (${pkg.madinahDistanceMeters}m${pkg.madinahShuttle ? " · Shuttle" : " walk"})` : ""}`,
-      `• *Per Adult:* Sharing ${fmtPkr(pkg.tiers.sharing.retailPerAdultPkr)} | Quad ${fmtPkr(pkg.tiers.quad.retailPerAdultPkr)} | Triple ${fmtPkr(pkg.tiers.triple.retailPerAdultPkr)} | Double ${fmtPkr(pkg.tiers.double.retailPerAdultPkr)}`,
+      `• *Makkah (${pkg.makkahNights}N):* ${pkg.makkahHotelName ?? "Selected Hotel"}${formatDistanceWithAccess(pkg.makkahDistanceMeters, pkg.makkahShuttle)}${pkg.makkahRoad ? ` · ${pkg.makkahRoad}` : ""}`,
+      `• *Madinah (${pkg.madinahNights}N):* ${pkg.madinahHotelName ?? "Selected Hotel"}${formatDistanceWithAccess(pkg.madinahDistanceMeters, pkg.madinahShuttle)}`,
+      `• *Per Adult:* ${tierParts.join(" | ")}`,
     );
   });
 
-  lines.push(
-    ``,
-    `*Included:* Return Air Ticket · Umrah Visa · Makkah & Madinah Hotels · Ground Transport`,
-  );
+  const allWithFlight = packages.every((p) => p.mode === "all_flights");
+  const allWithoutFlight = packages.every((p) => p.mode === "without_flight");
+  const includedLine = allWithFlight
+    ? `*Included:* Return Air Ticket · Umrah Visa · Makkah & Madinah Hotels · Ground Transport`
+    : allWithoutFlight
+      ? `*Included:* Umrah Visa · Makkah & Madinah Hotels · Ground Transport`
+      : `*Included:* Umrah Visa · Makkah & Madinah Hotels · Ground Transport · Return Air Ticket (where included)`;
+
+  lines.push(``, includedLine);
 
   if (options?.customNote) {
     lines.push(``, options.customNote);

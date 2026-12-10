@@ -23,6 +23,17 @@ const CITY_ALIASES: Record<string, string> = {
   peshawar: "PEW",
   uet: "UET",
   quetta: "UET",
+  dgk: "DGK",
+  "dera ghazi khan": "DGK",
+  "d.g. khan": "DGK",
+  ryk: "RYK",
+  "rahim yar khan": "RYK",
+  bhv: "BHV",
+  bahawalpur: "BHV",
+  gwd: "GWD",
+  gwadar: "GWD",
+  tuk: "TUK",
+  turbat: "TUK",
   jed: "JED",
   jeddah: "JED",
   jiddah: "JED",
@@ -34,16 +45,66 @@ const CITY_ALIASES: Record<string, string> = {
   riyadh: "RUH",
   dmm: "DMM",
   dammam: "DMM",
+  elq: "ELQ",
+  qassim: "ELQ",
+  gassim: "ELQ",
+  buraidah: "ELQ",
+  tuu: "TUU",
+  tabuk: "TUU",
+  tif: "TIF",
+  taif: "TIF",
+  ynb: "YNB",
+  yanbu: "YNB",
+  giz: "GIZ",
+  jizan: "GIZ",
+  jazan: "GIZ",
+  ahb: "AHB",
+  abha: "AHB",
   dxb: "DXB",
   dubai: "DXB",
   shj: "SHJ",
   sharjah: "SHJ",
   auh: "AUH",
   "abu dhabi": "AUH",
+  rkt: "RKT",
+  "ras al khaimah": "RKT",
+  mct: "MCT",
+  muscat: "MCT",
+  sll: "SLL",
+  salalah: "SLL",
+  bah: "BAH",
+  bahrain: "BAH",
+  manama: "BAH",
+  doh: "DOH",
+  doha: "DOH",
+  kwi: "KWI",
+  kuwait: "KWI",
+  "kuwait city": "KWI",
+  lhr: "LHR",
+  london: "LHR",
+  heathrow: "LHR",
+  lgw: "LGW",
+  gatwick: "LGW",
+  stn: "STN",
+  stansted: "STN",
+  man: "MAN",
+  manchester: "MAN",
+  bhx: "BHX",
+  birmingham: "BHX",
+  edi: "EDI",
+  edinburgh: "EDI",
+  gla: "GLA",
+  glasgow: "GLA",
+  lba: "LBA",
+  leeds: "LBA",
+  ist: "IST",
+  istanbul: "IST",
+  saw: "SAW",
 };
 
 const AIRLINE_ALIASES: Record<string, string> = {
   sv: "SV",
+  sva: "SV",
   saudia: "SV",
   "saudi airline": "SV",
   "saudi airlines": "SV",
@@ -53,12 +114,15 @@ const AIRLINE_ALIASES: Record<string, string> = {
   "pakistan international airlines": "PK",
   "pakistan int'l airlines": "PK",
   pa: "PA",
+  abq: "PA",
   airblue: "PA",
   "air blue": "PA",
   "9p": "9P",
+  fjl: "9P",
   flyjinnah: "9P",
   "fly jinnah": "9P",
   pf: "PF",
+  asl: "PF",
   airsial: "PF",
   "air sial": "PF",
   xy: "XY",
@@ -71,15 +135,42 @@ const AIRLINE_ALIASES: Record<string, string> = {
   f3: "F3",
   flyadeal: "F3",
   fz: "FZ",
+  fdb: "FZ",
   flydubai: "FZ",
   ek: "EK",
+  uae: "EK",
   emirates: "EK",
   ey: "EY",
+  etd: "EY",
   etihad: "EY",
   g9: "G9",
+  aby: "G9",
   "air arabia": "G9",
   qr: "QR",
+  qtr: "QR",
   qatar: "QR",
+  "qatar airways": "QR",
+  wy: "WY",
+  oma: "WY",
+  "oman air": "WY",
+  gf: "GF",
+  gfa: "GF",
+  "gulf air": "GF",
+  ku: "KU",
+  kac: "KU",
+  "kuwait airways": "KU",
+  ov: "OV",
+  salamair: "OV",
+  "salam air": "OV",
+  tk: "TK",
+  thy: "TK",
+  "turkish airlines": "TK",
+  ul: "UL",
+  alk: "UL",
+  "srilankan airlines": "UL",
+  ba: "BA",
+  baw: "BA",
+  "british airways": "BA",
 };
 
 export type TimeWindow = "morning" | "afternoon" | "evening" | "night";
@@ -87,13 +178,240 @@ export type TimeWindow = "morning" | "afternoon" | "evening" | "night";
 export function normalizeCityCode(raw: string | null | undefined): string {
   if (!raw) return "";
   const cleaned = raw.trim().toLowerCase().replace(/\s+/g, " ");
-  return CITY_ALIASES[cleaned] ?? cleaned.toUpperCase();
+  if (CITY_ALIASES[cleaned]) return CITY_ALIASES[cleaned]!;
+  const parenCode = raw.match(/\(([A-Za-z]{3})\)/)?.[1]?.toUpperCase();
+  if (parenCode && CITY_ALIASES[parenCode.toLowerCase()]) {
+    return CITY_ALIASES[parenCode.toLowerCase()]!;
+  }
+  const withoutAirportSuffix = cleaned
+    .replace(/\s+international\s+airport$/i, "")
+    .replace(/\s+airport$/i, "")
+    .trim();
+  if (CITY_ALIASES[withoutAirportSuffix]) {
+    return CITY_ALIASES[withoutAirportSuffix]!;
+  }
+  return cleaned.toUpperCase();
 }
 
 export function normalizeAirlineCode(raw: string | null | undefined): string {
   if (!raw) return "";
   const cleaned = raw.trim().toLowerCase().replace(/\s+/g, " ");
   return AIRLINE_ALIASES[cleaned] ?? cleaned.toUpperCase();
+}
+
+/**
+ * Extracts a 2-character IATA carrier code from concatenated or spaced flight numbers
+ * (e.g. `PF716` -> `PF`, `9P586` -> `9P`, `SV 735` -> `SV`, `PIA759` -> `PK`).
+ */
+export function extractAirlineIataFromFlightNumber(
+  flightNumber: string | null | undefined,
+): string {
+  if (!flightNumber) return "";
+  const trimmed = flightNumber.trim();
+  const iataMatch = trimmed.match(/^([A-Z]{2}|[0-9][A-Z]|[A-Z][0-9])(?=\s*\d)/i);
+  if (iataMatch?.[1]) {
+    return iataMatch[1].toUpperCase();
+  }
+  const icaoMatch = trimmed.match(/^([A-Z]{3})(?=\s*\d)/i);
+  if (icaoMatch?.[1]) {
+    const mapped = normalizeAirlineCode(icaoMatch[1]);
+    if (/^[A-Z0-9]{2}$/.test(mapped)) return mapped;
+  }
+  return "";
+}
+
+/**
+ * Normalizes flight numbers and prepends carrier IATA when SAER omits it (e.g. `3801` -> `SV 3801`).
+ */
+export function normalizeFlightNumber(
+  rawFlightNumber: string | null | undefined,
+  airlineCode: string | null | undefined,
+  airlineName?: string | null | undefined,
+): string {
+  const trimmed = (rawFlightNumber ?? "").trim().replace(/\s+/g, " ");
+  if (!trimmed) return "";
+  if (/^\d{1,5}$/.test(trimmed)) {
+    const codeNorm = normalizeAirlineCode(airlineCode);
+    const iata =
+      /^[A-Z0-9]{2}$/.test(codeNorm)
+        ? codeNorm
+        : normalizeAirlineCode(airlineName);
+    if (/^[A-Z0-9]{2}$/.test(iata)) {
+      return `${iata} ${trimmed}`;
+    }
+  }
+  return trimmed;
+}
+
+const MONTH_MAP: Record<string, string> = {
+  jan: "01",
+  january: "01",
+  feb: "02",
+  february: "02",
+  mar: "03",
+  march: "03",
+  apr: "04",
+  april: "04",
+  may: "05",
+  jun: "06",
+  june: "06",
+  jul: "07",
+  july: "07",
+  aug: "08",
+  august: "08",
+  sep: "09",
+  sept: "09",
+  september: "09",
+  oct: "10",
+  october: "10",
+  nov: "11",
+  november: "11",
+  dec: "12",
+  december: "12",
+};
+
+function isValidGregorianYmd(y: number, m: number, d: number): boolean {
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) {
+    return false;
+  }
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+/**
+ * Parses `YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`, `DD/MM/YYYY`, and `DD Mon YYYY`
+ * into validated Gregorian `YYYY-MM-DD`, or `""` when unparseable/invalid (`E-075`).
+ */
+export function normalizeIsoDate(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  const ymd = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|T|\s)/);
+  if (ymd?.[1] && ymd[2] && ymd[3]) {
+    const y = Number(ymd[1]);
+    const m = Number(ymd[2]);
+    const d = Number(ymd[3]);
+    if (isValidGregorianYmd(y, m, d)) {
+      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+    return "";
+  }
+
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:$|\s)/);
+  if (dmy?.[1] && dmy[2] && dmy[3]) {
+    const d = Number(dmy[1]);
+    const m = Number(dmy[2]);
+    const y = Number(dmy[3]);
+    if (isValidGregorianYmd(y, m, d)) {
+      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+    return "";
+  }
+
+  const dMonY = trimmed.match(/^(\d{1,2})[\s-]+([A-Za-z]+)[\s-]+(\d{4})(?:$|\s)/);
+  if (dMonY?.[1] && dMonY[2] && dMonY[3]) {
+    const d = Number(dMonY[1]);
+    const monStr = MONTH_MAP[dMonY[2].toLowerCase()];
+    const y = Number(dMonY[3]);
+    if (monStr) {
+      const m = Number(monStr);
+      if (isValidGregorianYmd(y, m, d)) {
+        return `${String(y).padStart(4, "0")}-${monStr}-${String(d).padStart(2, "0")}`;
+      }
+    }
+    return "";
+  }
+
+  return "";
+}
+
+/**
+ * Extracts 24-hour `HH:MM` from ISO datetimes, 24h strings, or 12h AM/PM strings (`E-079`).
+ */
+export function extractHhMm(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const ampm = trimmed.match(/(?:^|[T\s])(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)\b/i);
+  if (ampm?.[1] && ampm[2] && ampm[3]) {
+    let hour = Number(ampm[1]);
+    const min = Number(ampm[2]);
+    const meridiem = ampm[3].toUpperCase();
+    if (hour < 1 || hour > 12 || min < 0 || min > 59) return null;
+    if (meridiem === "AM") {
+      if (hour === 12) hour = 0;
+    } else if (hour !== 12) {
+      hour += 12;
+    }
+    return `${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+  }
+
+  const isoMatch = trimmed.match(/[T\s](\d{1,2}):(\d{2})(?::\d{2})?/);
+  if (isoMatch?.[1] && isoMatch[2]) {
+    const hour = Number(isoMatch[1]);
+    const min = Number(isoMatch[2]);
+    if (hour < 0 || hour > 23 || min < 0 || min > 59) return null;
+    return `${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+  }
+
+  const bareMatch = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (bareMatch?.[1] && bareMatch[2]) {
+    const hour = Number(bareMatch[1]);
+    const min = Number(bareMatch[2]);
+    if (hour < 0 || hour > 23 || min < 0 || min > 59) return null;
+    return `${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+  }
+
+  return null;
+}
+
+/**
+ * Rounds and clamps hotel distances to integer `[0, 50_000]` meters (`E-075`).
+ */
+export function normalizeDistanceMeters(
+  raw: number | null | undefined,
+): number | null {
+  if (raw === null || raw === undefined || !Number.isFinite(raw)) return null;
+  return Math.min(50_000, Math.max(0, Math.round(raw)));
+}
+
+/**
+ * Identifies generic placeholders (`ANY HOTEL IN MARKAZIA`, `—`, `N/A`, `TBA`) and slash-compound
+ * names (`A / B`) that must not pollute canonical `calculatorCatalog.hotels` (`E-074`).
+ */
+export function isPlaceholderOrCompoundHotelName(rawName: string): boolean {
+  const trimmed = rawName.trim();
+  if (!trimmed) return true;
+  const cleaned = trimmed.replace(/\s+/g, " ");
+  if (/^[-–—_.*\\/|]+$/.test(cleaned)) return true;
+  const withoutNa = cleaned.replace(/\bn\/a\b/gi, "NA_TOKEN");
+  if (withoutNa.includes("/")) return true;
+  if (
+    /^(?:n\/?a|nil|none|null|tba|tbd|tbc|unknown|not\s+specified|same|similar)$/i.test(
+      cleaned,
+    )
+  ) {
+    return true;
+  }
+  if (/^any\b/i.test(cleaned)) return true;
+  if (
+    /^(?:standard|economy|budget|deluxe|normal|regular|basic|shuttle|shared|private|group|makkah|madinah|mecca|medina)\s+hotel$/i.test(
+      cleaned,
+    )
+  ) {
+    return true;
+  }
+  if (/^hotel\s+in\s+/i.test(cleaned)) return true;
+  return /^(?:hotel|accommodation|stay)$/i.test(cleaned);
 }
 
 export function matchesCityQuery(
