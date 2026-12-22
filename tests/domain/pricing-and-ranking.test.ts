@@ -131,16 +131,34 @@ describe("Spec 0003: Aliases, Portal Markup Stripping, Family Math & Ranking", (
       { markupPkr: 10000, markupPercent: 0 },
       true,
     );
-    const family = computeFamilyTotals(
+    const familyMissingCwb = computeFamilyTotals(
       tier,
       { adults: 2, childrenWithBed: 1, childrenWithoutBed: 1, infants: 1 },
       { makkahZiyaratPkr: 3500, madinahZiyaratPkr: 3500, minMarginPkr: 8000 },
     );
-    expect(family.billableSeats).toBe(4);
-    expect(family.bedOccupants).toBe(3);
-    expect(family.ziyaratPerTravellerPkr).toBe(7000);
-    expect(family.totalSaerNetPkr).toBe(4 * 250000 + 4 * 7000);
-    expect(family.totalRetailPkr).toBe(4 * 250000 + 4 * 7000 + 4 * 10000);
+    expect(familyMissingCwb.billableSeats).toBe(4);
+    expect(familyMissingCwb.bedOccupants).toBe(3);
+    expect(familyMissingCwb.ziyaratPerTravellerPkr).toBe(7000);
+    // Missing CWB must never be billed at 100% full adult rate (MCP-14)
+    expect(familyMissingCwb.childWithoutBedFareStatus).toBe("tbc");
+    expect(familyMissingCwb.totalSaerNetPkr).toBeNull();
+    expect(familyMissingCwb.totalRetailPkr).toBeNull();
+    expect(familyMissingCwb.infantNote).toContain("0 seats/0 beds");
+    expect(familyMissingCwb.meetsMinMargin).toBe(true);
+
+    const family = computeFamilyTotals(
+      tier,
+      { adults: 2, childrenWithBed: 1, childrenWithoutBed: 1, infants: 1 },
+      {
+        childWithoutBedNetPkr: 150000,
+        makkahZiyaratPkr: 3500,
+        madinahZiyaratPkr: 3500,
+        minMarginPkr: 8000,
+      },
+    );
+    expect(family.childWithoutBedFareStatus).toBe("priced");
+    expect(family.totalSaerNetPkr).toBe(3 * 250000 + 150000 + 4 * 7000);
+    expect(family.totalRetailPkr).toBe(3 * 250000 + 150000 + 4 * 7000 + 4 * 10000);
     expect(family.infantNote).toContain("0 seats/0 beds");
     expect(family.meetsMinMargin).toBe(true);
   });

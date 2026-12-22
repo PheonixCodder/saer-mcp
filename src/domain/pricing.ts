@@ -61,7 +61,12 @@ export interface FamilyQuoteBreakdown {
   adults: number;
   childrenWithBed: number;
   childrenWithoutBed: number;
+  childWithoutBedFareStatus?: "not_applicable" | "priced" | "tbc";
+  childWithoutBedNote?: string | null;
   infants: number;
+  infantNetPkr?: number | null;
+  infantRetailPkr?: number | null;
+  infantFareStatus?: "not_applicable" | "priced" | "tbc";
   infantNote: string | null;
   ziyaratPerTravellerPkr: number;
   totalSaerNetPkr: number | null;
@@ -143,13 +148,54 @@ export function normalizeSaerTierPrice(
 }
 
 /**
+ * Unified infant retail markup helper aligned with `web/lib/domain/vendor-sync.ts` (`Spec 0064` AC-5).
+ * - Returns `null` when `infantNetPkr` is null, non-finite, or `<= 0` ("TBC" / unpriced).
+ * - Returns `Math.round(infantNetPkr)` when both `markupPkr` and `markupPercent` are `0` / unset.
+ * - When positive markup is applied:
+ *   - `markupPercent > 0`: `net + Math.max(2500, Math.round(net * pct / 100))`
+ *   - `markupPkr > 0`: `net + Math.max(2500, Math.round(flat * 0.25))`
+ */
+export function computeInfantRetailPricePkr(
+  infantNetPkr: number | null | undefined,
+  markup: Pick<MarkupOptions, "markupPkr" | "markupPercent">,
+): number | null {
+  if (
+    infantNetPkr === null ||
+    infantNetPkr === undefined ||
+    !Number.isFinite(infantNetPkr) ||
+    infantNetPkr <= 0
+  ) {
+    return null;
+  }
+  const net = Math.round(infantNetPkr);
+  const pct = Number.isFinite(markup.markupPercent)
+    ? Math.max(0, markup.markupPercent)
+    : 0;
+  const flat = Number.isFinite(markup.markupPkr)
+    ? Math.max(0, markup.markupPkr)
+    : 0;
+
+  if (pct === 0 && flat === 0) {
+    return net;
+  }
+  if (pct > 0) {
+    return net + Math.max(2_500, Math.round((net * pct) / 100));
+  }
+  return net + Math.max(2_500, Math.round(flat * 0.25));
+}
+
+/**
  * Computes Haramain family totals per CONST-DOM-02.
+ * Never bills missing/unpriced `childWithoutBed` at 100% full adult rate (`MCP-14`).
  */
 export function computeFamilyTotals(
   tier: NormalizedPriceTier,
   party: PartyComposition,
   options?: {
     childWithoutBedNetPkr?: number | null;
+    infantNetPkr?: number | null;
+    markupPkr?: number;
+    markupPercent?: number;
     makkahZiyaratPkr?: number;
     madinahZiyaratPkr?: number;
     minMarginPkr?: number;
@@ -163,18 +209,65 @@ export function computeFamilyTotals(
     Math.round(options?.makkahZiyaratPkr ?? 0) +
     Math.round(options?.madinahZiyaratPkr ?? 0);
 
+  const hasValidInfantNet =
+    options?.infantNetPkr !== undefined &&
+    options.infantNetPkr !== null &&
+    Number.isFinite(options.infantNetPkr) &&
+    options.infantNetPkr > 0;
+  const infantNetPkr = hasValidInfantNet ? Math.round(options.infantNetPkr!) : null;
+  const infantRetailPkr = computeInfantRetailPricePkr(infantNetPkr, {
+    markupPkr: options?.markupPkr ?? 0,
+    markupPercent: options?.markupPercent ?? 0,
+  });
+  const infantFareStatus: "not_applicable" | "priced" | "tbc" =
+    party.infants <= 0
+      ? "not_applicable"
+      : infantRetailPkr !== null
+        ? "priced"
+        : "tbc";
+
   const infantNote =
     party.infants > 0
-      ? options?.infantFarePending !== false
-        ? `${party.infants} infant(s): 0 seats/0 beds — Infant fare TBC (quoted by SAER.PK desk on confirmation)`
-        : `${party.infants} infant(s): 0 seats/0 beds — Infant fare quoted separately at net`
+      ? infantRetailPkr !== null
+        ? `${party.infants} infant(s): 0 seats/0 beds — Infant fare PKR ${infantRetailPkr.toLocaleString("en-US")} each`
+        : options?.infantFarePending !== false
+          ? `${party.infants} infant(s): 0 seats/0 beds — Infant fare TBC (quoted by SAER.PK desk on confirmation)`
+          : `${party.infants} infant(s): 0 seats/0 beds — Infant fare quoted separately at net`
       : null;
 
-  if (tier.saerNetPkr === null || tier.retailPerAdultPkr === null || tier.marginPerAdultPkr === null) {
+  const hasValidCwbNet =
+    options?.childWithoutBedNetPkr !== undefined &&
+    options.childWithoutBedNetPkr !== null &&
+    Number.isFinite(options.childWithoutBedNetPkr) &&
+    options.childWithoutBedNetPkr > 0;
+  const childNoBedNet = hasValidCwbNet
+    ? Math.round(options.childWithoutBedNetPkr!)
+    : null;
+  const childWithoutBedFareStatus: "not_applicable" | "priced" | "tbc" =
+    party.childrenWithoutBed <= 0
+      ? "not_applicable"
+      : childNoBedNet !== null
+        ? "priced"
+        : "tbc";
+  const childWithoutBedNote =
+    childWithoutBedFareStatus === "tbc"
+      ? `${party.childrenWithoutBed} child(ren) without bed: CWB fare TBC (not charged at full adult rate)`
+      : null;
+
+  if (
+    tier.saerNetPkr === null ||
+    tier.retailPerAdultPkr === null ||
+    tier.marginPerAdultPkr === null
+  ) {
     return {
       billableSeats,
       bedOccupants,
       ...party,
+      childWithoutBedFareStatus,
+      childWithoutBedNote,
+      infantNetPkr,
+      infantRetailPkr,
+      infantFareStatus,
       infantNote,
       ziyaratPerTravellerPkr,
       totalSaerNetPkr: null,
@@ -184,29 +277,58 @@ export function computeFamilyTotals(
     };
   }
 
-  const childNoBedNet =
-    options?.childWithoutBedNetPkr !== undefined &&
-    options.childWithoutBedNetPkr !== null &&
-    options.childWithoutBedNetPkr > 0
-      ? Math.round(options.childWithoutBedNetPkr)
-      : tier.saerNetPkr;
-
-  const totalSaerNetPkr =
-    bedOccupants * tier.saerNetPkr +
-    party.childrenWithoutBed * childNoBedNet +
-    billableSeats * ziyaratPerTravellerPkr;
-
-  const totalMarginPkr = billableSeats * tier.marginPerAdultPkr;
-  const totalRetailPkr = totalSaerNetPkr + totalMarginPkr;
   const meetsMinMargin =
     options?.minMarginPkr === undefined
       ? true
       : tier.marginPerAdultPkr >= options.minMarginPkr;
 
+  // Never silently charge missing/null childWithoutBed at 100% full adult rate
+  if (party.childrenWithoutBed > 0 && childNoBedNet === null) {
+    return {
+      billableSeats,
+      bedOccupants,
+      ...party,
+      childWithoutBedFareStatus,
+      childWithoutBedNote,
+      infantNetPkr,
+      infantRetailPkr,
+      infantFareStatus,
+      infantNote,
+      ziyaratPerTravellerPkr,
+      totalSaerNetPkr: null,
+      totalRetailPkr: null,
+      totalMarginPkr: null,
+      meetsMinMargin,
+    };
+  }
+
+  const infantTotalNetPkr =
+    party.infants > 0 && infantNetPkr !== null ? party.infants * infantNetPkr : 0;
+  const infantTotalRetailPkr =
+    party.infants > 0 && infantRetailPkr !== null
+      ? party.infants * infantRetailPkr
+      : 0;
+  const infantTotalMarginPkr = infantTotalRetailPkr - infantTotalNetPkr;
+
+  const totalSaerNetPkr =
+    bedOccupants * tier.saerNetPkr +
+    party.childrenWithoutBed * (childNoBedNet ?? 0) +
+    billableSeats * ziyaratPerTravellerPkr +
+    infantTotalNetPkr;
+
+  const totalMarginPkr =
+    billableSeats * tier.marginPerAdultPkr + infantTotalMarginPkr;
+  const totalRetailPkr = totalSaerNetPkr + totalMarginPkr;
+
   return {
     billableSeats,
     bedOccupants,
     ...party,
+    childWithoutBedFareStatus,
+    childWithoutBedNote,
+    infantNetPkr,
+    infantRetailPkr,
+    infantFareStatus,
     infantNote,
     ziyaratPerTravellerPkr,
     totalSaerNetPkr,

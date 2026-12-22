@@ -469,6 +469,7 @@ describe("Spec 0047 P2-W2: SAER.PK Edge-Case Hardening (E-066..E-082)", () => {
       portalMarkupDetectedPkr: 5000,
     });
     expect(payloadFalse.portalMeta).toEqual({
+      priceBasis: "b2b_net",
       portalMarkupDetectedPkr: 5000,
       portalMarkupStrippedPkr: 5000,
     });
@@ -1160,6 +1161,7 @@ describe("Spec 0047 P2-W2: SAER.PK Edge-Case Hardening (E-066..E-082)", () => {
         0,
       ).matches,
       deduplicatePhysicalFlights: true,
+      todayPkt: "2026-11-27",
     });
     expect(dedupedPayload.packages).toHaveLength(1);
 

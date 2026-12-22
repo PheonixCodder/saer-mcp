@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockSaerApiJson, mockSaerApiJsonBatch } = vi.hoisted(() => ({
   mockSaerApiJson: vi.fn(),
@@ -152,7 +152,13 @@ function setupMockApi() {
 }
 
 describe("Spec 0011: LocalCore saer_export_alramlah (v2) & saer_push_alramlah", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-27T12:00:00.000Z"));
+  });
+
   afterEach(() => {
+    vi.useRealTimers();
     clearPackageCachesForTests();
     clearTicketsCacheForTests();
     vi.clearAllMocks();

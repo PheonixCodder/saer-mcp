@@ -577,6 +577,9 @@ export function rankUmrahPackages(
     const selectedTier = passingRooms[0] ?? cheapestPriced ?? tiers[requestedRooms[0] ?? "sharing"];
     const family = computeFamilyTotals(selectedTier, party, {
       childWithoutBedNetPkr: c.childWithoutBedNetPkr,
+      infantNetPkr: c.infantNetPkr,
+      markupPkr: markup.markupPkr,
+      markupPercent: markup.markupPercent,
       makkahZiyaratPkr: markup.makkahZiyaratPkr,
       madinahZiyaratPkr: markup.madinahZiyaratPkr,
       minMarginPkr: markup.minMarginPkr,
