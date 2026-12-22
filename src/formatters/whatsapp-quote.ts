@@ -28,7 +28,7 @@ function resolveRetailInfantPkr(ticket: NormalizedGroupTicket): number | null {
     return ticket.retailInfantPkr;
   }
   if (ticket.infantNetPkr !== null && ticket.infantNetPkr > 0) {
-    return Math.round(ticket.infantNetPkr + 2_500);
+    return Math.round(ticket.infantNetPkr);
   }
   return null;
 }
@@ -79,8 +79,17 @@ export function formatUmrahWhatsAppQuote(
       ``,
       `*Selected Total (${pkg.family.adults} Adult${pkg.family.adults > 1 ? "s" : ""}${pkg.family.childrenWithBed > 0 ? ` + ${pkg.family.childrenWithBed} Child w/ Bed` : ""}${pkg.family.childrenWithoutBed > 0 ? ` + ${pkg.family.childrenWithoutBed} Child no Bed` : ""}${pkg.family.infants > 0 ? ` + ${pkg.family.infants} Infant` : ""}, ${pkg.matchedRoomType.toUpperCase()}):* ${fmtPkr(pkg.family.totalRetailPkr)}`,
     );
+    if (pkg.family.childWithoutBedNote) {
+      lines.push(`_Note: ${pkg.family.childWithoutBedNote}_`);
+    }
     if (pkg.family.infants > 0) {
-      lines.push(`_Note: Infant fare is quoted separately upon confirmation._`);
+      lines.push(
+        pkg.family.infantFareStatus === "priced" &&
+          pkg.family.infantRetailPkr !== undefined &&
+          pkg.family.infantRetailPkr !== null
+          ? `_Infant fare: ${fmtPkr(pkg.family.infantRetailPkr)} each (0 seats/0 beds)._`
+          : `_Note: Infant fare is quoted separately upon confirmation._`,
+      );
     }
   }
 

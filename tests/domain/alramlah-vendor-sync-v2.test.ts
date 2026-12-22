@@ -256,6 +256,7 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       packages: [...rankedWithFlight.matches, ...rankedLand.matches],
       portalMarkupStrippedPkr: 5000,
       exportedAtIso: "2026-11-27T18:00:00.000Z",
+      todayPkt: "2026-11-27",
     });
 
     expect(() => AlRamlahVendorSyncPayloadV2Schema.parse(payload)).not.toThrow();
@@ -460,6 +461,7 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     const payload = buildAlRamlahVendorSyncV2({
       tickets: rankedTickets.matches,
       portalMarkupStrippedPkr: 4000,
+      todayPkt: "2026-11-27",
     });
 
     expect(() => AlRamlahVendorSyncPayloadV2Schema.parse(payload)).not.toThrow();
@@ -498,11 +500,11 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       assertAllowedAlRamlahSyncUrl("https://alramlahtravels.com/api/admin/vendor-sync"),
     ).not.toThrow();
     expect(() =>
-      assertAllowedAlRamlahSyncUrl(
-        "https://staging-preview.vercel.app/api/admin/vendor-sync",
-        "https://staging-preview.vercel.app/api/admin/vendor-sync",
-      ),
+      assertAllowedAlRamlahSyncUrl("https://www.alramlahtravels.com/api/admin/vendor-sync"),
     ).not.toThrow();
+    expect(() =>
+      assertAllowedAlRamlahSyncUrl("https://staging-preview.vercel.app/api/admin/vendor-sync"),
+    ).toThrow(/Disallowed vendor-sync URL/);
 
     // Hard CONST-SEC-01 & external origin rejections
     expect(() =>
@@ -526,6 +528,7 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
         { markupPkr: 0, markupPercent: 0, makkahZiyaratPkr: 0, madinahZiyaratPkr: 0 },
         0,
       ).matches,
+      todayPkt: "2026-11-27",
     });
 
     const mockFetch = vi.fn<typeof fetch>(async () => {
@@ -632,6 +635,7 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       packages: [...rankedWithFlight.matches, ...rankedLand.matches],
       portalMarkupStrippedPkr: 5000,
       exportedAtIso: "2026-11-28T14:00:00.000Z",
+      todayPkt: "2026-11-27",
       groupByFlightMatrix: true,
     });
 

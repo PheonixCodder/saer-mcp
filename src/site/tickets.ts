@@ -10,7 +10,10 @@ import {
   normalizeFlightNumber,
   normalizeIsoDate,
 } from "../domain/aliases.js";
-import { isSaerRawAlreadyNet } from "../domain/pricing.js";
+import {
+  computeInfantRetailPricePkr,
+  isSaerRawAlreadyNet,
+} from "../domain/pricing.js";
 import { logger } from "../logger.js";
 import { formatPktTimestamp } from "../platform.js";
 import { saerApiJson } from "./api.js";
@@ -209,13 +212,7 @@ function computeTicketInfantRetailPkr(
   markupPkr: number,
   markupPercent: number,
 ): number | null {
-  if (infantNetPkr === null || infantNetPkr <= 0) return null;
-  if (markupPercent > 0) {
-    const bump = Math.max(2_500, Math.round((infantNetPkr * markupPercent) / 100));
-    return Math.round(infantNetPkr + bump);
-  }
-  const bump = Math.max(2_500, Math.round(markupPkr * 0.25));
-  return Math.round(infantNetPkr + bump);
+  return computeInfantRetailPricePkr(infantNetPkr, { markupPkr, markupPercent });
 }
 
 function combineTripLegBaggage(

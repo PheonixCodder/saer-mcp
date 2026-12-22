@@ -286,6 +286,15 @@ function isValidGregorianYmd(y: number, m: number, d: number): boolean {
 }
 
 /**
+ * Validates strict `YYYY-MM-DD` strings against the real Gregorian calendar.
+ */
+export function isValidIsoCalendarDate(raw: string): boolean {
+  const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m?.[1] || !m[2] || !m[3]) return false;
+  return isValidGregorianYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+}
+
+/**
  * Parses `YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`, `DD/MM/YYYY`, and `DD Mon YYYY`
  * into validated Gregorian `YYYY-MM-DD`, or `""` when unparseable/invalid (`E-075`).
  */

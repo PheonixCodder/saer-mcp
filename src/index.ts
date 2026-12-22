@@ -201,7 +201,13 @@ async function main(): Promise<void> {
         "Computes implied land cost inside a Full Umrah Package and exact savings vs pairing a Land Package + Group Ticket separately.",
       inputSchema: shapes.packageVsTicket,
     },
-    async (args) => toJsonContent(await core.packageVsTicket(args)),
+    async (args) =>
+      toJsonContent(
+        await tracker.runPatient(
+          "saer_package_vs_ticket",
+          core.packageVsTicket(args),
+        ),
+      ),
   );
 
   server.registerTool(
