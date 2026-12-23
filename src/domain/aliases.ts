@@ -34,6 +34,8 @@ const CITY_ALIASES: Record<string, string> = {
   gwadar: "GWD",
   tuk: "TUK",
   turbat: "TUK",
+  skz: "SKZ",
+  sukkur: "SKZ",
   jed: "JED",
   jeddah: "JED",
   jiddah: "JED",
@@ -41,6 +43,7 @@ const CITY_ALIASES: Record<string, string> = {
   madinah: "MED",
   madina: "MED",
   medina: "MED",
+  medinah: "MED",
   ruh: "RUH",
   riyadh: "RUH",
   dmm: "DMM",
@@ -49,6 +52,10 @@ const CITY_ALIASES: Record<string, string> = {
   qassim: "ELQ",
   gassim: "ELQ",
   buraidah: "ELQ",
+  has: "HAS",
+  hail: "HAS",
+  abt: "ABT",
+  "al baha": "ABT",
   tuu: "TUU",
   tabuk: "TUU",
   tif: "TIF",
@@ -66,10 +73,16 @@ const CITY_ALIASES: Record<string, string> = {
   sharjah: "SHJ",
   auh: "AUH",
   "abu dhabi": "AUH",
+  aan: "AAN",
+  "al ain": "AAN",
+  fjr: "FJR",
+  fujairah: "FJR",
   rkt: "RKT",
   "ras al khaimah": "RKT",
   mct: "MCT",
   muscat: "MCT",
+  ohs: "OHS",
+  sohar: "OHS",
   sll: "SLL",
   salalah: "SLL",
   bah: "BAH",
@@ -171,26 +184,122 @@ const AIRLINE_ALIASES: Record<string, string> = {
   ba: "BA",
   baw: "BA",
   "british airways": "BA",
+  j9: "J9",
+  jzr: "J9",
+  jazeera: "J9",
+  "jazeera airways": "J9",
+  rx: "RX",
+  "riyadh air": "RX",
 };
 
 export type TimeWindow = "morning" | "afternoon" | "evening" | "night";
 
 export function normalizeCityCode(raw: string | null | undefined): string {
   if (!raw) return "";
-  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  const stripped = raw
+    .trim()
+    .replace(/^[.,;:!?\s]+|[.,;:!?\s]+$/g, "")
+    .replace(/\s+/g, " ");
+  if (!stripped) return "";
+  const cleaned = stripped.toLowerCase();
   if (CITY_ALIASES[cleaned]) return CITY_ALIASES[cleaned]!;
-  const parenCode = raw.match(/\(([A-Za-z]{3})\)/)?.[1]?.toUpperCase();
+  const parenCode = stripped.match(/\(([A-Za-z]{3})\)/)?.[1]?.toUpperCase();
   if (parenCode && CITY_ALIASES[parenCode.toLowerCase()]) {
     return CITY_ALIASES[parenCode.toLowerCase()]!;
   }
   const withoutAirportSuffix = cleaned
     .replace(/\s+international\s+airport$/i, "")
     .replace(/\s+airport$/i, "")
+    .replace(/[.,;:!?]+$/g, "")
     .trim();
   if (CITY_ALIASES[withoutAirportSuffix]) {
     return CITY_ALIASES[withoutAirportSuffix]!;
   }
-  return cleaned.toUpperCase();
+  return withoutAirportSuffix.toUpperCase();
+}
+
+/**
+ * Extracts SAER's canonical portal provenance hash (`portal_<24hex>`) from a
+ * flight or ticket ID such as `portal_6a47f347cb7e30814815e0c6_3797` (`SG-01`).
+ */
+export function extractSaerPortalHash(
+  rawId: string | null | undefined,
+): string | null {
+  if (!rawId) return null;
+  const match = rawId.trim().match(/^(portal_[0-9a-f]{24})(?:_|$)/i);
+  return match?.[1] ? match[1].toLowerCase() : null;
+}
+
+/**
+ * Extracts the upstream portal's local ticket/flight ID suffix after `portal_<24hex>_`.
+ */
+export function extractSaerUpstreamTicketId(
+  rawId: string | null | undefined,
+): string | null {
+  if (!rawId) return null;
+  const match = rawId.trim().match(/^portal_[0-9a-f]{24}_(.+)$/i);
+  const suffix = match?.[1]?.trim();
+  return suffix ? suffix : null;
+}
+
+/**
+ * Canonicalizes a single or multi-leg flight number into a dedup key token
+ * (`"739"` + `"SV"` -> `"SV739"`, `"FZ 392 / FZ 0827"` -> `"FZ392+FZ827"`).
+ */
+export function normalizeCanonicalFlightCodeToken(
+  rawFlightNumber: string | null | undefined,
+  airlineIata?: string | null,
+  airlineName?: string | null,
+): string {
+  const raw = (rawFlightNumber ?? "").trim();
+  if (!raw) return "";
+  const carrier =
+    (() => {
+      const norm = normalizeAirlineCode(airlineIata);
+      if (/^[A-Z0-9]{2}$/.test(norm)) return norm;
+      const fromName = normalizeAirlineCode(airlineName);
+      return /^[A-Z0-9]{2}$/.test(fromName) ? fromName : "";
+    })();
+
+  const tokens = raw
+    .split(/\s*[/,+]\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const withCarrier = normalizeFlightNumber(part, carrier, airlineName)
+        .toUpperCase()
+        .replace(/[\s-]+/g, "");
+      const m = withCarrier.match(/^([A-Z]{2}|[0-9][A-Z]|[A-Z][0-9])0*(\d+)$/);
+      if (m?.[1] && m[2]) {
+        return `${m[1]}${m[2]}`;
+      }
+      return withCarrier;
+    })
+    .filter(Boolean);
+
+  return tokens.join("+");
+}
+
+/**
+ * Computes whether an arrival falls on a subsequent calendar day from departure.
+ */
+export function computeArrivesNextDay(
+  departureDatetime: string | null | undefined,
+  arrivalDatetime: string | null | undefined,
+  departureDate?: string | null,
+  arrivalDate?: string | null,
+): boolean {
+  const depIso = normalizeIsoDate(departureDate ?? departureDatetime);
+  const arrIso = normalizeIsoDate(arrivalDate ?? arrivalDatetime);
+  if (depIso && arrIso) {
+    return arrIso > depIso;
+  }
+  const depHhMm = extractHhMm(departureDatetime);
+  const arrHhMm = extractHhMm(arrivalDatetime);
+  if (depHhMm && arrHhMm) {
+    return arrHhMm < depHhMm;
+  }
+  return false;
 }
 
 export function normalizeAirlineCode(raw: string | null | undefined): string {
@@ -384,34 +493,50 @@ export function extractHhMm(raw: string | null | undefined): string | null {
 }
 
 /**
- * Rounds and clamps hotel distances to integer `[0, 50_000]` meters (`E-075`).
+ * Rounds and clamps hotel distances to integer `[50, 50_000]` meters (`SAER-EC-15` / `DEDUP-12`).
+ * Placeholder zeroes and values `< 50m` (e.g. SAER `SAWAD & AFKAR` `0m`, `WAQAR ROTANA` `0m`)
+ * return `null` so unverified distances never masquerade as Haram-front properties.
  */
 export function normalizeDistanceMeters(
   raw: number | null | undefined,
 ): number | null {
   if (raw === null || raw === undefined || !Number.isFinite(raw)) return null;
-  return Math.min(50_000, Math.max(0, Math.round(raw)));
+  const rounded = Math.round(raw);
+  if (rounded < 50) return null;
+  return Math.min(50_000, rounded);
 }
 
 /**
- * Identifies generic placeholders (`ANY HOTEL IN MARKAZIA`, `—`, `N/A`, `TBA`) and slash-compound
- * names (`A / B`) that must not pollute canonical `calculatorCatalog.hotels` (`E-074`).
+ * Detects contracted slash-compound (`A / B`) or `"OR SIMILAR"` hotel names (`SG-13`).
  */
-export function isPlaceholderOrCompoundHotelName(rawName: string): boolean {
+export function detectOrSimilarHotelName(rawName: string): boolean {
+  const cleaned = rawName.trim().replace(/\s+/g, " ");
+  if (!cleaned) return false;
+  const withoutNa = cleaned.replace(/\bn\/a\b/gi, "NA_TOKEN");
+  if (withoutNa.includes("/")) return true;
+  if (/\bor\s+similar\b/i.test(cleaned)) return true;
+  return false;
+}
+
+/**
+ * Identifies true generic placeholder hotel names (`ANY HOTEL IN MARKAZIA`, `—`, `N/A`,
+ * `TBA`, `testing hotel`, `MAKKAH HOTEL ON CASH`) while retaining contracted slash-compound
+ * and `OR SIMILAR` hotels (`SG-13` / `SAER-EC-15`).
+ */
+export function isGenericPlaceholderHotelName(rawName: string): boolean {
   const trimmed = rawName.trim();
   if (!trimmed) return true;
   const cleaned = trimmed.replace(/\s+/g, " ");
   if (/^[-–—_.*\\/|]+$/.test(cleaned)) return true;
-  const withoutNa = cleaned.replace(/\bn\/a\b/gi, "NA_TOKEN");
-  if (withoutNa.includes("/")) return true;
   if (
-    /^(?:n\/?a|nil|none|null|tba|tbd|tbc|unknown|not\s+specified|same|similar)$/i.test(
+    /^(?:n\/?a|nil|none|null|tba|tbd|tbc|unknown|not\s+specified|same|similar|abc|test|testing(?:\s+hotel)?)$/i.test(
       cleaned,
     )
   ) {
     return true;
   }
   if (/^any\b/i.test(cleaned)) return true;
+  if (/\bon\s+cash\b/i.test(cleaned)) return true;
   if (
     /^(?:standard|economy|budget|deluxe|normal|regular|basic|shuttle|shared|private|group|makkah|madinah|mecca|medina)\s+hotel$/i.test(
       cleaned,
@@ -421,6 +546,63 @@ export function isPlaceholderOrCompoundHotelName(rawName: string): boolean {
   }
   if (/^hotel\s+in\s+/i.test(cleaned)) return true;
   return /^(?:hotel|accommodation|stay)$/i.test(cleaned);
+}
+
+/**
+ * Identifies generic placeholders (`ANY HOTEL IN MARKAZIA`, `—`, `N/A`, `TBA`) and slash-compound
+ * names (`A / B`) (`E-074`). Retained for legacy callers; v2.1 catalog uses `isGenericPlaceholderHotelName`
+ * plus `detectOrSimilarHotelName` (`orSimilar: true`).
+ */
+export function isPlaceholderOrCompoundHotelName(rawName: string): boolean {
+  return (
+    isGenericPlaceholderHotelName(rawName) || detectOrSimilarHotelName(rawName)
+  );
+}
+
+/**
+ * Sanitizes hotel Google Maps or video URLs, stripping SAER placeholder links
+ * (`v=YOUR_LINK`, `youtube.com/results?`) and non-HTTP(S) schemes (`SAER-EC-15`).
+ */
+export function sanitizeHotelUrl(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  if (/YOUR_LINK/i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (host === "youtube.com" ||
+        host === "www.youtube.com" ||
+        host === "m.youtube.com") &&
+      parsed.pathname.toLowerCase().startsWith("/results")
+    ) {
+      return null;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Normalizes upstream baggage typo `IKG` -> `KG` (`SAER-EC-19`) and collapses whitespace.
+ */
+export function normalizeBaggageText(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const normalized = raw
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/(\d)\s*IKG\b/gi, "$1 KG")
+    .replace(/\bIKG\b/gi, "KG");
+  return normalized.length > 0 ? normalized : null;
 }
 
 export function matchesCityQuery(
@@ -519,8 +701,9 @@ export interface DirectionalBaggage {
 export function parseDirectionalBaggage(
   raw: string | null | undefined,
 ): DirectionalBaggage {
-  if (!raw) return { outboundKg: null, returnKg: null, isTwoPiece: false };
-  const upper = raw.toUpperCase();
+  const cleaned = normalizeBaggageText(raw);
+  if (!cleaned) return { outboundKg: null, returnKg: null, isTwoPiece: false };
+  const upper = cleaned.toUpperCase();
   const isTwoPiece =
     /\b0?2\s*P(?:C|CS|IECE|IECES)\b/.test(upper) ||
     /\b23\s*\+\s*23\b/.test(upper);

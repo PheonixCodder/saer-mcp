@@ -1,25 +1,23 @@
-export const SAER_PLAYBOOK = `# saer-mcp Operational Playbook (Al Ramlah Travels · SAER.PK)
+export const SAER_PLAYBOOK = `# saer-mcp v2.1 Operational Playbook (Al Ramlah Travels · SAER.PK)
 
 ## 1. Always Start With \`saer_status\`
-- Verify Chrome CDP (\`:9335\`) and your \`agent.saer.pk\` session are active before running searches.
-- SAER.PK uses session-based auth with Google Authenticator 2FA. If \`signedIn\` is \`false\`, ask the operator to run \`npm run login\` and sign in manually in the dedicated Chrome window. Never ask for passwords or 2FA codes in chat.
+- \`saer-mcp\` v2.1 runs over **pure Node 22 direct HTTP** against \`https://api.saer.pk\` (zero Chrome CDP background-tab stalls) with single-owner coordination on \`:8789\` (\`x-saer-token\`).
+- Authentication uses Bearer JWT tokens (\`POST /api/agencies/unified-login\`) with proactive Bearer-to-Bearer rotation (\`POST /api/auth/refresh\`) 15 minutes before expiry.
+- Check \`quota\` (rolling 60m cap: \`90 req/hr\` total / \`60 req/hr\` \`/flight-board\`), \`inReloadWindow\` (\`:59..:03\` Uvicorn reload), and \`cooldown\` before large sync operations.
 
-## 2. Smart Query Patterns (14 MCP Tools)
-- **Quick Orientation**: Call \`saer_inventory_summary\` to list all live departure dates, airlines, gateways, Makkah/Madinah roads, and the 72-hotel catalog in <1s.
-- **Full Umrah Packages (\`saer_packages_search\`)**:
-  - Use \`routePattern: "LHE-JED-LHE"\` for exact round-trip matching (rejects open-jaw \`MED->LHE\`).
-  - Use \`distanceBandsMeters: [500, 600, 800]\` + \`walkingOnly: true\` for tiered Haram-close hotels — deep 512-row expansion runs automatically!
-  - Use \`groupByFlight: true\` and \`limit: 0\` when the operator asks for *"all suitable packages"*.
-  - Use \`minOutboundBaggageKg\`, \`minReturnBaggageKg\`, \`minMakkahStars\`, \`minMadinahNights: 8\` (40 Salah), \`departureWeekdays\`, and \`infantPricedOnly\` for precision filtering.
-- **Land Packages (\`saer_land_packages_search\`)**: Custom \`Jeddah\`/\`Madinah\` arrival/departure, dates, and Makkah/Madinah night splits.
-- **Live Price Verification (\`saer_package_verify_price\`)**: Read-only checkout price check before quoting high-value or mixed-room families.
-- **Multi-Option WhatsApp Quotes (\`saer_format_quote\`)**: Pass \`itemIds: [id1, id2, id3]\` to send 2–5 tiered options in one client-safe message.
-- **Agency-Internal Vendor Sync (\`saer_export_alramlah\` / \`saer_push_alramlah\`)**: Batch-exports \`al-ramlah-vendor-sync/v2\` (\`packages[]\` + \`tickets[]\` with normalized \`trueNetPkr\` and \`flightGroupKey\`) and pushes strictly to Al Ramlah Travels' allowlisted \`/api/admin/vendor-sync\` endpoint (\`OD-07\`). Deep expansion enforces \`concurrency = 1\` human-jittered pacing capped at \`maxFlightsToExpand <= 15\` (\`default 5\`) or targeted \`flightIds\` (\`max 15\`), with a persistent 60-minute anti-ban cooldown lock on \`429/403/5xx/challenge\` (\`CONST-SYNC-02\`).
+## 2. Quota-Safe Split Export Scopes (\`saer_export_alramlah\` v2.1)
+- **\`scope: "summary"\`**: Summary flight-board + single-call Group Tickets (\`GET /api/flights/agency?limit=1000&landing=0\`, zero \`offset=\` loop) + calculator hotel catalog + 12h \`16,000 PKR\` discount canary + zero-cost ticket-to-board join for CWB/meal/\`upstreamRefs\`.
+- **\`scope: "deep_flights"\`**: Bounded \`?flight=\` expansion capped at \`<= 10\` uncached flights per RPC (\`deferredFlightIds[]\` for overflow), pre-queue physical flight deduplication, \`todayPkt + 2d\` lead-time cutoff, \`fixid=3797\` pre-queue quarantine, and isolated single-flight \`404\` \`churnedExternalIds[]\`.
+- **\`scope: "tickets"\`**: Standalone Group Tickets with \`legs[]\`-derived stops (fixing SAER's false \`"1-Stop"\` on direct round-trips) and canonical \`portal_<24hex>\` provenance (\`portal_6a47f347cb7e30814815e0c6\` UpSky, \`portal_6a47f3cfcb7e30814815e0c8\` SkyPass).
+- **\`scope: "land_only"\`**: Grouped Land-Only Umrah packages (\`hotelOptions[]\`, never 207 flat cards) with exact \`69,025 PKR\` CWB & \`42,230 PKR\` Infant pricing.
+- **\`scope: "hotel_stays"\`**: 12h contracted Makkah/Madinah hotel SAR tariffs (\`÷ 75.50 PKR/SAR\`), ROE drift canary, and deterministic \`hotelTariffHash\`.
 
-## 3. Strictly Read-Only Safety Boundary (\`CONST-SEC-01\`)
-- NEVER attempt to book, hold seats, place an order, click \`Send to desk\`, cancel a booking, add a deposit/bank account, or edit \`Profile\` settings on \`agent.saer.pk\`.
+## 3. Resilience & Strictly Read-Only Safety Boundary (\`CONST-SEC-01\`, \`CONST-SYNC-02\`)
+- **Zero mutations**: Strict read-only path allowlist blocks \`/book\`, \`/send-to-desk\`, \`/cancel\`, \`/pay-ledger\`, \`/deposits\`, \`/ticket-bookings\`, \`/fare-offer\`, \`/profile\`, and ungranted GDS/POS routes before network I/O.
+- **Anti-ban protection**: \`concurrency = 1\` FIFO lock, \`4–8s\` standard / \`10–14s\` deep-flight jitter, \`0\` retries on \`429/403/5xx/CF\` with persistent \`>= 60m\` cooldown (\`max(60m, Retry-After + 120s)\`), and structured \`:59..:03\` \`502\` \`TRANSIENT_RELOAD\` (\`4m\` deferral without tripping the 60m WAF ban).
 
-## 4. SAER.PK Pricing & Redaction (\`CONST-DOM-01\`, \`CONST-SEC-03\`, \`OD-07\`)
-- SAER.PK is \`net_only\` (no Commission vs Non-Commission tabs). \`saer-mcp\` reads \`GET /api/agencies/me/markup\` to prevent double-markup and preserves \`"On Request"\` on \`0\`/missing tiers and \`Infant fare TBC\`.
-- Client-facing quotes (\`saer_format_quote\`) strictly strip \`saerNetPkr\`, portal markup internals, and \`saer.pk\` / \`Saer Karo\` supplier branding. Only authenticated agency-internal B2B sync tools (\`saer_export_alramlah\` v2 & \`saer_push_alramlah\`) emit \`trueNetPkr\` exclusively to Al Ramlah Travels (\`OD-07\`).
+## 4. Pricing, Provenance & Redaction (\`CONST-DOM-01\`, \`CONST-SEC-03\`)
+- SAER's \`16,000 PKR\` \`NEW AGENCIES DISCOUNT\` is **already pre-subtracted** in authenticated API responses (\`priceBasis: "b2b_net"\`, \`supportsCommissionDeduction: false\`, \`commissionAppliedPkr: 0\`). Never double-subtract it.
+- Fulfillment policy: \`consolidator\` / \`prepaid_unheld\` (\`credit_limit: 0\`; Umrah seats are NOT held until manual WhatsApp hotel confirmation + send-to-desk).
+- Client-facing quotes (\`saer_format_quote\`) strip \`saerNetPkr\`, portal markup internals, and \`saer.pk\` / \`Saer Karo\` supplier branding.
 `;

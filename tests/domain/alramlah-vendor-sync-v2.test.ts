@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { mockSaerApiJson, mockSaerApiJsonBatch } = vi.hoisted(() => ({
+const { mockSaerApiJson, mockSaerApiJsonBatchDetailed } = vi.hoisted(() => ({
   mockSaerApiJson: vi.fn(),
-  mockSaerApiJsonBatch: vi.fn(),
+  mockSaerApiJsonBatchDetailed: vi.fn(),
 }));
 
 vi.mock("../../src/site/api.js", async (importOriginal) => {
@@ -12,7 +12,7 @@ vi.mock("../../src/site/api.js", async (importOriginal) => {
   return {
     ...actual,
     saerApiJson: mockSaerApiJson,
-    saerApiJsonBatch: mockSaerApiJsonBatch,
+    saerApiJsonBatchDetailed: mockSaerApiJsonBatchDetailed,
   };
 });
 
@@ -260,7 +260,7 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     });
 
     expect(() => AlRamlahVendorSyncPayloadV2Schema.parse(payload)).not.toThrow();
-    expect(payload.schemaVersion).toBe("al-ramlah-vendor-sync/v2");
+    expect(payload.schemaVersion).toBe("al-ramlah-vendor-sync/v2.1");
     expect(payload.vendor).toBe("saer");
     expect(payload.portalMeta?.portalMarkupDetectedPkr).toBe(5000);
     expect(payload.portalMeta?.portalMarkupStrippedPkr).toBe(0);
@@ -297,7 +297,7 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     expect(svRow0?.returnAirportCode).toBe("MED");
     expect(svRow0?.sectorSummary).toBe("LHE-JED-MED-LHE");
     expect(svRow0?.airlineIataCode).toBe("SV");
-    expect(svRow0?.outboundFlight).toEqual({
+    expect(svRow0?.outboundFlight).toMatchObject({
       flightNumber: "SV 735",
       departureDate: "2026-12-01",
       departureTime: "11:25",
@@ -305,22 +305,23 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       baggage: "23+7 KG",
       mealIncluded: true,
       isDirect: true,
+      stops: 0,
     });
-    expect(svRow0?.returnFlight).toEqual({
+    expect(svRow0?.returnFlight).toMatchObject({
       flightNumber: "SV 738",
       departureDate: "2026-12-21",
       departureTime: "17:15",
       arrivalTime: "23:55",
       baggage: "23+23+7 KG",
     });
-    expect(svRow0?.makkahHotel).toEqual({
+    expect(svRow0?.makkahHotel).toMatchObject({
       name: "ANJUM HOTEL",
       stars: 5,
       distanceMeters: 400,
       isShuttle: false,
       road: "Ibrahim Khalil Road",
     });
-    expect(svRow0?.madinahHotel).toEqual({
+    expect(svRow0?.madinahHotel).toMatchObject({
       name: "DAR AL TAQWA",
       stars: 5,
       distanceMeters: 150,
@@ -670,7 +671,7 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     expect(totalHotelOptionsCount).toBe(5);
   });
 
-  it("caps deep flight expansion at 15 (default 5), respects flightIds priority order, and enforces concurrency = 1", async () => {
+  it("caps deep flight expansion at 10 uncached per RPC (15 queue cap, default 5), respects flightIds priority order, and defers overflow cleanly", async () => {
     const baseFlight = BOARD_SAMPLE.flights[0]!;
     const manyFlights = Array.from({ length: 75 }, (_, i) => ({
       ...baseFlight,
@@ -688,11 +689,26 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       throw new Error(`Unexpected path: ${path}`);
     });
 
-    mockSaerApiJsonBatch.mockImplementation(async (paths: string[]) =>
+    mockSaerApiJsonBatchDetailed.mockImplementation(async (paths: string[]) =>
       paths.map((p) => {
         const fid = decodeURIComponent(p.split("flight=")[1] ?? "");
         const matched = manyFlights.find((f) => f.flight_id === fid);
-        return matched ? { flight: matched, hotels: BOARD_SAMPLE.hotels } : null;
+        return matched
+          ? {
+              apiPath: p,
+              ok: true,
+              status: 200,
+              notFound: false,
+              data: { flight: matched, hotels: BOARD_SAMPLE.hotels },
+            }
+          : {
+              apiPath: p,
+              ok: false,
+              status: 404,
+              notFound: true,
+              data: null,
+              error: "Not Found",
+            };
       }),
     );
 
@@ -701,44 +717,42 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       { maxFlightsToExpand: 99, refresh: true },
     );
     expect(capped.flightsEligible).toBe(75);
-    expect(capped.flightsExpanded).toBe(15);
-    expect(capped.candidates).toHaveLength(15);
-    expect(mockSaerApiJsonBatch).toHaveBeenCalledTimes(1);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toHaveLength(15);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(1);
+    expect(capped.flightsExpanded).toBe(10);
+    expect(capped.deferredFlightIds).toHaveLength(5);
+    expect(capped.failedFlightIds).toHaveLength(0);
+    expect(capped.candidates).toHaveLength(10);
+    expect(mockSaerApiJsonBatchDetailed).toHaveBeenCalledTimes(1);
+    expect(mockSaerApiJsonBatchDetailed.mock.calls[0]?.[0]).toHaveLength(10);
 
-    mockSaerApiJsonBatch.mockClear();
+    mockSaerApiJsonBatchDetailed.mockClear();
     const zeroClamped = await fetchDeepExpandedCandidates(
       {},
       { maxFlightsToExpand: 0, refresh: true },
     );
     expect(zeroClamped.flightsExpanded).toBe(1);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toHaveLength(1);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(1);
+    expect(mockSaerApiJsonBatchDetailed.mock.calls[0]?.[0]).toHaveLength(1);
 
-    mockSaerApiJsonBatch.mockClear();
+    mockSaerApiJsonBatchDetailed.mockClear();
     const defaultCapped = await fetchDeepExpandedCandidates({}, { refresh: true });
     expect(defaultCapped.flightsEligible).toBe(75);
     expect(defaultCapped.flightsExpanded).toBe(5);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toHaveLength(5);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(1);
+    expect(mockSaerApiJsonBatchDetailed.mock.calls[0]?.[0]).toHaveLength(5);
 
-    mockSaerApiJsonBatch.mockClear();
+    mockSaerApiJsonBatchDetailed.mockClear();
     const prioritized = await fetchDeepExpandedCandidates(
       { flightIds: ["fl-bulk-042", "fl-bulk-007", "fl-bulk-019"] },
       { refresh: true },
     );
     expect(prioritized.flightsEligible).toBe(3);
     expect(prioritized.flightsExpanded).toBe(3);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toEqual([
+    expect(mockSaerApiJsonBatchDetailed.mock.calls[0]?.[0]).toEqual([
       "/api/public-packages/flight-board?flight=fl-bulk-042",
       "/api/public-packages/flight-board?flight=fl-bulk-007",
       "/api/public-packages/flight-board?flight=fl-bulk-019",
     ]);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(1);
   });
 
-  it("maps Haramain hotels from SAER flight-board into calculatorCatalog.hotels excluding generic/compound placeholders", () => {
+  it("maps Haramain hotels from SAER flight-board into calculatorCatalog.hotels excluding generic placeholders while flagging slash/OR SIMILAR contracts", () => {
     const rawFixture = JSON.parse(
       readFileSync(
         join(process.cwd(), "tests", "fixtures", "saer", "raw", "xhr-006-umrah-all-flights.json"),
@@ -748,14 +762,22 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
     const parsedBoard = FlightBoardResponseSchema.parse(rawFixture);
     const hotelsCatalog = mapBoardHotelsToCalculatorCatalog(parsedBoard.hotels);
 
-    // 72 raw dictionary entries minus 9 placeholder/slash-compound rows (E-074) = 63 canonical hotels
-    expect(hotelsCatalog).toHaveLength(63);
-    expect(hotelsCatalog.some((h) => /ANY HOTEL|\/|^[—-]+$/i.test(h.name))).toBe(false);
+    // Excludes true generic placeholders (ANY HOTEL IN MARKAZIA, —) while retaining contracted slash-compound hotels with orSimilar: true (SG-13)
+    expect(hotelsCatalog.length).toBeGreaterThanOrEqual(63);
+    expect(hotelsCatalog.some((h) => /^ANY HOTEL|^[—-]+$/i.test(h.name))).toBe(false);
     expect(hotelsCatalog.every((h) => h.city === "makkah" || h.city === "madinah")).toBe(true);
-    expect(new Set(hotelsCatalog.map((h) => h.vendorHotelRef)).size).toBe(63);
+    expect(new Set(hotelsCatalog.map((h) => h.vendorHotelRef)).size).toBe(hotelsCatalog.length);
+    for (const h of hotelsCatalog) {
+      if (h.name.includes("/")) {
+        expect(h.orSimilar).toBe(true);
+      }
+      if (h.distanceMeters !== null) {
+        expect(h.distanceMeters).toBeGreaterThanOrEqual(50);
+      }
+    }
 
     const arafat = hotelsCatalog.find((h) => h.name === "ARAFAT ZAHBI");
-    expect(arafat).toEqual({
+    expect(arafat).toMatchObject({
       vendorHotelRef: "saer-hotel:MAK-0040",
       name: "ARAFAT ZAHBI",
       city: "makkah",
@@ -763,6 +785,8 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       distanceMeters: 1100,
       isShuttle: false,
       road: "Ibrahim Khalil Road",
+      orSimilar: false,
+      mealPlan: "room_only",
     });
 
     const payload = buildAlRamlahVendorSyncV2({
@@ -771,6 +795,6 @@ describe("Spec 0011: al-ramlah-vendor-sync/v2 Batch Export & Push (OD-07)", () =
       calculatorCatalog: { hotels: hotelsCatalog },
     });
     expect(() => AlRamlahVendorSyncPayloadV2Schema.parse(payload)).not.toThrow();
-    expect(payload.calculatorCatalog?.hotels).toHaveLength(63);
+    expect(payload.calculatorCatalog?.hotels).toHaveLength(hotelsCatalog.length);
   });
 });

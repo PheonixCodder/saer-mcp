@@ -15,10 +15,13 @@ import { basename, dirname, extname, join } from "node:path";
 export const IS_MAC = process.platform === "darwin";
 export const IS_WIN = process.platform === "win32";
 
-export const HOME_DIR =
-  process.env.SAER_MCP_HOME ?? join(homedir(), ".saer-mcp");
+export function getHomeDir(): string {
+  return process.env.SAER_MCP_HOME?.trim() || join(homedir(), ".saer-mcp");
+}
+
+export const HOME_DIR = getHomeDir();
 export const OUTPUT_ROOT =
-  process.env.SAER_MCP_OUTPUT ?? join(HOME_DIR, "exports");
+  process.env.SAER_MCP_OUTPUT?.trim() || join(HOME_DIR, "exports");
 
 export function getTodayPktIsoDate(date: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -46,8 +49,32 @@ export function formatPktTimestamp(date: Date = new Date()): string {
   const pick = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? "00";
   const rawHour = Number.parseInt(pick("hour"), 10);
-  const hour = String(Number.isFinite(rawHour) ? rawHour % 24 : 0).padStart(2, "0");
+  const hour = String(Number.isFinite(rawHour) ? rawHour % 24 : 0).padStart(
+    2,
+    "0",
+  );
   return `${pick("year")}-${pick("month")}-${pick("day")} ${hour}:${pick("minute")}:${pick("second")} PKT`;
+}
+
+export function addCalendarDaysIso(isoDate: string, deltaDays: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m?.[1] || !m[2] || !m[3]) return isoDate;
+  const dt = new Date(
+    Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays),
+  );
+  return dt.toISOString().slice(0, 10);
+}
+
+export function diffCalendarDaysIso(
+  fromIso: string,
+  toIso: string,
+): number | null {
+  const a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(fromIso.trim());
+  const b = /^(\d{4})-(\d{2})-(\d{2})$/.exec(toIso.trim());
+  if (!a?.[1] || !a[2] || !a[3] || !b?.[1] || !b[2] || !b[3]) return null;
+  const msA = Date.UTC(Number(a[1]), Number(a[2]) - 1, Number(a[3]));
+  const msB = Date.UTC(Number(b[1]), Number(b[2]) - 1, Number(b[3]));
+  return Math.round((msB - msA) / 86_400_000);
 }
 
 /**

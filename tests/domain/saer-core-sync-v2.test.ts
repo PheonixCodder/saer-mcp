@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockSaerApiJson, mockSaerApiJsonBatch } = vi.hoisted(() => ({
+const { mockSaerApiJson, mockSaerApiJsonBatchDetailed } = vi.hoisted(() => ({
   mockSaerApiJson: vi.fn(),
-  mockSaerApiJsonBatch: vi.fn(),
+  mockSaerApiJsonBatchDetailed: vi.fn(),
 }));
 
-vi.mock("../../src/site/api.js", () => ({
-  saerApiJson: mockSaerApiJson,
-  saerApiJsonBatch: mockSaerApiJsonBatch,
-  assertReadOnlyApiPath: vi.fn(),
-}));
+vi.mock("../../src/site/api.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/site/api.js")>();
+  return {
+    ...actual,
+    saerApiJson: mockSaerApiJson,
+    saerApiJsonBatchDetailed: mockSaerApiJsonBatchDetailed,
+  };
+});
 
 import { LocalCore, shapes } from "../../src/core.js";
 import { AlRamlahVendorSyncPayloadV2Schema } from "../../src/formatters/alramlah-studio.js";
@@ -176,7 +179,7 @@ describe("Spec 0011: LocalCore saer_export_alramlah (v2) & saer_push_alramlah", 
     const single = await core.exportAlramlah({ optionId: execPkgId });
     expect(single.packageCount).toBe(1);
     expect(single.ticketCount).toBe(0);
-    expect(single.payload.schemaVersion).toBe("al-ramlah-vendor-sync/v2");
+    expect(single.payload.schemaVersion).toBe("al-ramlah-vendor-sync/v2.1");
     expect(single.payload.packages[0]?.vendorExternalRef).toBe(`saer:${execPkgId}`);
     expect(single.payload.packages[0]?.trueNetPkr.double).toBeNull();
     expect(single.payload.portalMeta?.portalMarkupDetectedPkr).toBe(5000);
@@ -264,12 +267,16 @@ describe("Spec 0011: LocalCore saer_export_alramlah (v2) & saer_push_alramlah", 
     }
   });
 
-  it("deep-expands capped at 15 flights (or targeted flightIds), emits Flight-Matrix, calculatorCatalog.hotels, and 1,085+ tickets", async () => {
+  it("deep-expands capped at 10 uncached per RPC (15 queue cap), emits Flight-Matrix, calculatorCatalog.hotels, and single-call tickets", async () => {
     const bulkFlights = Array.from({ length: 65 }, (_, i) => ({
       ...MOCK_BOARD.flights[0]!,
       flight_id: `fl-matrix-${String(i + 1).padStart(3, "0")}`,
+      flight_details: {
+        ...MOCK_BOARD.flights[0]!.flight_details,
+        flight_number: `SV ${700 + i}`,
+      },
     }));
-    const bulkTickets = Array.from({ length: 1085 }, (_, i) => ({
+    const bulkTickets = Array.from({ length: 691 }, (_, i) => ({
       ...MOCK_TICKETS[0]!,
       id: `tix-${1000 + i}`,
     }));
@@ -287,11 +294,26 @@ describe("Spec 0011: LocalCore saer_export_alramlah (v2) & saer_push_alramlah", 
       throw new Error(`Unexpected API path: ${path}`);
     });
 
-    mockSaerApiJsonBatch.mockImplementation(async (paths: string[]) =>
+    mockSaerApiJsonBatchDetailed.mockImplementation(async (paths: string[]) =>
       paths.map((p) => {
         const fid = decodeURIComponent(p.split("flight=")[1] ?? "");
         const fl = bulkFlights.find((f) => f.flight_id === fid);
-        return fl ? { flight: fl, hotels: MOCK_BOARD.hotels } : null;
+        return fl
+          ? {
+              apiPath: p,
+              ok: true,
+              status: 200,
+              notFound: false,
+              data: { flight: fl, hotels: MOCK_BOARD.hotels },
+            }
+          : {
+              apiPath: p,
+              ok: false,
+              status: 404,
+              notFound: true,
+              data: null,
+              error: "Not Found",
+            };
       }),
     );
 
@@ -330,20 +352,21 @@ describe("Spec 0011: LocalCore saer_export_alramlah (v2) & saer_push_alramlah", 
     });
 
     expect(() => AlRamlahVendorSyncPayloadV2Schema.parse(exported.payload)).not.toThrow();
-    expect(mockSaerApiJsonBatch).toHaveBeenCalledTimes(1);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toHaveLength(15);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[1]).toBe(1);
+    expect(mockSaerApiJsonBatchDetailed).toHaveBeenCalledTimes(1);
+    expect(mockSaerApiJsonBatchDetailed.mock.calls[0]?.[0]).toHaveLength(10);
 
-    expect(exported.packageCount).toBe(15);
-    expect(exported.totalHotelOptionsCount).toBe(30);
-    expect(exported.ticketCount).toBe(1085);
+    expect(exported.packageCount).toBe(10);
+    expect(exported.deferredFlightIds).toHaveLength(5);
+    expect(exported.totalHotelOptionsCount).toBe(20);
+    expect(exported.ticketCount).toBe(691);
+    expect(exported.ticketsComplete).toBe(true);
     expect(exported.payload.packages[0]?.vendorExternalRef).toBe("saer:flight:fl-matrix-001");
     expect(exported.payload.packages[0]?.hotelOptions).toHaveLength(2);
     expect(exported.payload.packages[0]?.trueNetPkr.sharing).toBe(225000);
     expect(exported.payload.calculatorCatalog?.hotels).toHaveLength(3);
 
     // Targeted drip hydration batch via flightIds preserves exact caller order
-    mockSaerApiJsonBatch.mockClear();
+    mockSaerApiJsonBatchDetailed.mockClear();
     const targeted = await core.exportAlramlah({
       includePackages: true,
       expandAllRows: true,
@@ -354,8 +377,8 @@ describe("Spec 0011: LocalCore saer_export_alramlah (v2) & saer_push_alramlah", 
     });
     expect(targeted.packageCount).toBe(2);
     expect(targeted.ticketCount).toBe(0);
-    expect(mockSaerApiJsonBatch).toHaveBeenCalledTimes(1);
-    expect(mockSaerApiJsonBatch.mock.calls[0]?.[0]).toEqual([
+    expect(mockSaerApiJsonBatchDetailed).toHaveBeenCalledTimes(1);
+    expect(mockSaerApiJsonBatchDetailed.mock.calls[0]?.[0]).toEqual([
       "/api/public-packages/flight-board?flight=fl-matrix-033",
       "/api/public-packages/flight-board?flight=fl-matrix-005",
     ]);
@@ -365,25 +388,20 @@ describe("Spec 0011: LocalCore saer_export_alramlah (v2) & saer_push_alramlah", 
     ]);
   });
 
-  it("paginates group tickets cleanly across offset=0 and offset=1000 without probing limit=10000", async () => {
-    const page1 = Array.from({ length: 1000 }, (_, i) => ({
+  it("fetches group tickets in a single GET /api/flights/agency?limit=1000&landing=0 call without offset= pagination loops", async () => {
+    const singlePage = Array.from({ length: 691 }, (_, i) => ({
       ...MOCK_TICKETS[0]!,
       id: `tix-p1-${i + 1}`,
     }));
-    const page2 = Array.from({ length: 85 }, (_, i) => ({
-      ...MOCK_TICKETS[0]!,
-      id: `tix-p2-${i + 1}`,
-    }));
+    const seenPaths: string[] = [];
 
     mockSaerApiJson.mockImplementation(async (path: string) => {
+      seenPaths.push(path);
       if (path.startsWith("/api/agencies/me/markup")) {
         return { umrah: 5000, group_tickets: 3000, flights: 0 };
       }
-      if (path === "/api/flights/agency?limit=1000&offset=0&landing=0") {
-        return page1;
-      }
-      if (path === "/api/flights/agency?limit=1000&offset=1000&landing=0") {
-        return page2;
+      if (path === "/api/flights/agency?limit=1000&landing=0") {
+        return singlePage;
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
@@ -396,7 +414,10 @@ describe("Spec 0011: LocalCore saer_export_alramlah (v2) & saer_push_alramlah", 
     });
 
     expect(exported.packageCount).toBe(0);
-    expect(exported.ticketCount).toBe(1085);
+    expect(exported.ticketCount).toBe(691);
     expect(exported.ticketsComplete).toBe(true);
+    expect(seenPaths.filter((p) => p.startsWith("/api/flights/agency"))).toEqual([
+      "/api/flights/agency?limit=1000&landing=0",
+    ]);
   });
 });

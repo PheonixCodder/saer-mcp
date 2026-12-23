@@ -24,6 +24,20 @@ import {
   type RoomType,
 } from "./pricing.js";
 
+export interface FlightSegmentDraft {
+  leg: number;
+  carrierIata: string | null;
+  flightNumber: string;
+  originCode: string;
+  destinationCode: string;
+  departureDate: string;
+  departureTime: string | null;
+  arrivalDate: string | null;
+  arrivalTime: string | null;
+  arrivesNextDay?: boolean;
+  equipment?: string | null;
+}
+
 export interface EnrichedHotelLeg {
   name: string;
   city: string;
@@ -37,6 +51,9 @@ export interface EnrichedHotelLeg {
   code: string | null;
   googleMapsUrl: string | null;
   contactNumber: string | null;
+  orSimilar?: boolean;
+  checkInDate?: string | null;
+  checkOutDate?: string | null;
 }
 
 export interface NormalizedUmrahOption {
@@ -44,11 +61,20 @@ export interface NormalizedUmrahOption {
   flightId: string;
   packageName: string;
   mode: "all_flights" | "without_flight";
+  upstreamSource?: string | null;
+  upstreamRefs?: Record<string, string>;
   airline: string;
   airlineCode: string;
   flightNumberOut: string;
   flightNumberReturn: string | null;
   flightType: string;
+  isDirect?: boolean;
+  stops?: number;
+  viaAirportCode?: string | null;
+  outboundSegments?: FlightSegmentDraft[];
+  returnSegments?: FlightSegmentDraft[];
+  outboundArrivesNextDay?: boolean;
+  returnArrivesNextDay?: boolean;
   departureCity: string;
   departureAirportCode: string;
   arrivalCity: string;
@@ -68,8 +94,12 @@ export interface NormalizedUmrahOption {
   returnBaggageKg?: number | null;
   isTwoPieceBaggage?: boolean;
   mealIncluded?: boolean | null;
+  includesVisa?: boolean;
   includesTransport?: boolean;
+  includesZiyarat?: boolean;
   seatsAvailable: number;
+  seatsPlus?: boolean;
+  seatsEstimated?: boolean;
   lowSeatWarning: boolean;
   packageDays: number;
   numNights: number;
@@ -101,6 +131,8 @@ export interface NormalizedUmrahOption {
   mixedRoomQuote?: MixedRoomQuoteBreakdown;
   physicalFlightKey?: string;
   duplicatePhysicalFlightIds?: string[];
+  bookingTag?: string | null;
+  sid?: string | null;
 }
 
 export interface PackageFilterCriteria {
@@ -206,11 +238,20 @@ export interface RawPackageCandidate {
   flightId: string;
   packageName: string;
   mode: "all_flights" | "without_flight";
+  upstreamSource?: string | null;
+  upstreamRefs?: Record<string, string>;
   airline: string;
   airlineCode: string;
   flightNumberOut: string;
   flightNumberReturn: string | null;
   flightType: string;
+  isDirect?: boolean;
+  stops?: number;
+  viaAirportCode?: string | null;
+  outboundSegments?: FlightSegmentDraft[];
+  returnSegments?: FlightSegmentDraft[];
+  outboundArrivesNextDay?: boolean;
+  returnArrivesNextDay?: boolean;
   departureCity: string;
   departureAirportCode: string;
   arrivalCity: string;
@@ -226,8 +267,12 @@ export interface RawPackageCandidate {
   baggageOutbound: string | null;
   baggageReturn: string | null;
   mealIncluded?: boolean | null;
+  includesVisa?: boolean;
   includesTransport?: boolean;
+  includesZiyarat?: boolean;
   seatsAvailable: number;
+  seatsPlus?: boolean;
+  seatsEstimated?: boolean;
   packageDays: number;
   numNights: number;
   infantFarePending: boolean;
@@ -239,6 +284,8 @@ export interface RawPackageCandidate {
   rawAlreadyNet: boolean;
   physicalFlightKey?: string;
   duplicatePhysicalFlightIds?: string[];
+  bookingTag?: string | null;
+  sid?: string | null;
 }
 
 function summarizeCityHotels(
@@ -453,7 +500,10 @@ export function rankUmrahPackages(
       const firstLegCity = c.hotels[0]?.city ?? "";
       if (!matchesFirstCityFilter(firstLegCity, criteria.firstCity)) continue;
     }
-    if (criteria.directOnly && !/non[-\s]?stop|direct/i.test(c.flightType)) {
+    if (
+      criteria.directOnly &&
+      !(c.isDirect !== undefined ? c.isDirect : /non[-\s]?stop|direct/i.test(c.flightType))
+    ) {
       continue;
     }
 
@@ -696,11 +746,28 @@ export function rankUmrahPackages(
       flightId: c.flightId,
       packageName: c.packageName,
       mode: c.mode,
+      ...(c.upstreamSource !== undefined ? { upstreamSource: c.upstreamSource } : {}),
+      ...(c.upstreamRefs ? { upstreamRefs: c.upstreamRefs } : {}),
       airline: c.airline,
       airlineCode: c.airlineCode,
       flightNumberOut: c.flightNumberOut,
       flightNumberReturn: c.flightNumberReturn,
       flightType: c.flightType,
+      ...(c.isDirect !== undefined ? { isDirect: c.isDirect } : {}),
+      ...(c.stops !== undefined ? { stops: c.stops } : {}),
+      ...(c.viaAirportCode !== undefined ? { viaAirportCode: c.viaAirportCode } : {}),
+      ...(c.outboundSegments && c.outboundSegments.length > 0
+        ? { outboundSegments: c.outboundSegments }
+        : {}),
+      ...(c.returnSegments && c.returnSegments.length > 0
+        ? { returnSegments: c.returnSegments }
+        : {}),
+      ...(c.outboundArrivesNextDay !== undefined
+        ? { outboundArrivesNextDay: c.outboundArrivesNextDay }
+        : {}),
+      ...(c.returnArrivesNextDay !== undefined
+        ? { returnArrivesNextDay: c.returnArrivesNextDay }
+        : {}),
       departureCity: c.departureCity,
       departureAirportCode: outOrig,
       arrivalCity: c.arrivalCity,
@@ -720,8 +787,12 @@ export function rankUmrahPackages(
       returnBaggageKg,
       isTwoPieceBaggage,
       mealIncluded: c.mealIncluded ?? null,
+      includesVisa: c.includesVisa ?? true,
       includesTransport: c.includesTransport ?? true,
+      includesZiyarat: c.includesZiyarat ?? false,
       seatsAvailable: c.seatsAvailable,
+      ...(c.seatsPlus !== undefined ? { seatsPlus: c.seatsPlus } : {}),
+      ...(c.seatsEstimated !== undefined ? { seatsEstimated: c.seatsEstimated } : {}),
       lowSeatWarning: c.mode === "all_flights" && c.seatsAvailable <= 4,
       packageDays: c.packageDays,
       numNights: c.numNights,
@@ -755,6 +826,8 @@ export function rankUmrahPackages(
       ...(c.duplicatePhysicalFlightIds && c.duplicatePhysicalFlightIds.length > 0
         ? { duplicatePhysicalFlightIds: c.duplicatePhysicalFlightIds }
         : {}),
+      ...(c.bookingTag !== undefined ? { bookingTag: c.bookingTag } : {}),
+      ...(c.sid !== undefined ? { sid: c.sid } : {}),
     });
   }
 

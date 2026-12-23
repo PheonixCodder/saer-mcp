@@ -1,7 +1,7 @@
 {
   "name": "saer-mcp",
-  "version": "0.1.0",
-  "description": "Local MCP server & CLI for Al Ramlah Travels driving the SAER.PK B2B Agent Portal (agent.saer.pk) over dedicated Chrome CDP",
+  "version": "2.1.0",
+  "description": "Quota-safe pure direct-HTTP MCP v2.1 server & CLI for Al Ramlah Travels syncing SAER.PK (api.saer.pk)",
   "type": "module",
   "main": "dist/index.js",
   "bin": {

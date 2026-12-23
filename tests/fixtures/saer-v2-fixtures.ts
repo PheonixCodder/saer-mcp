@@ -1,0 +1,750 @@
+export const UPSKY_PORTAL_HASH = "portal_6a47f347cb7e30814815e0c6";
+export const SKYPASS_PORTAL_HASH = "portal_6a47f3cfcb7e30814815e0c8";
+export const SAUDIA_PORTAL_HASH = "portal_6a47f395cb7e30814815e001";
+export const PLUS_PORTAL_HASH = "portal_6a47f417cb7e30814815e002";
+
+export const FIXTURE_TODAY_PKT = "2026-12-23";
+
+export function makeFakeJwt(
+  expSeconds: number,
+  extra: Record<string, unknown> = {},
+): string {
+  const header = Buffer.from(
+    JSON.stringify({ alg: "HS256", typ: "JWT" }),
+  ).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: "agency-user-01",
+      agency_id: "6b26e22d5fda651e281e9a10",
+      agency_name: "Al Ramlah Travels",
+      organization_id: "org-saer-01",
+      discount_group_id: "6b26e22d5fda651e281e9a1f",
+      exp: expSeconds,
+      ...extra,
+    }),
+  ).toString("base64url");
+  return `${header}.${payload}.sig`;
+}
+
+export const FIXTURE_AGENCY_ME = {
+  _id: "6b26e22d5fda651e281e9a10",
+  agency_name: "Al Ramlah Travels",
+  discount_group_id: "6b26e22d5fda651e281e9a1f",
+  commission_group_id: null,
+  credit_limit: 0,
+};
+
+export const FIXTURE_DISCOUNT_GROUP = {
+  _id: "6b26e22d5fda651e281e9a1f",
+  name: "NEW AGENCIES DISCOUNT",
+  is_active: true,
+  package_discount: 16_000,
+  package_discount_child: 16_000,
+  package_discount_child_no_bed: 16_000,
+  package_discount_infant: 0,
+  ticket_discount: 0,
+};
+
+export const FIXTURE_BOARD_HOTELS = {
+  "fundaq bilal|makkah": {
+    name: "FUNDAQ BILAL",
+    city: "Makkah",
+    distance_meters: 950,
+    walking_time_minutes: 14,
+    road: "Ibrahim Khalil Road",
+    hotel_type: "ECONOMY",
+    shuttle: false,
+    code: "MAK-BILAL",
+  },
+  "sawad & afkar|makkah": {
+    name: "SAWAD & AFKAR",
+    city: "Makkah",
+    distance_meters: 0,
+    road: "Ajyad",
+    hotel_type: "3 STAR",
+    shuttle: false,
+    code: "",
+  },
+  "waqar rotana|makkah": {
+    name: "WAQAR ROTANA",
+    city: "Makkah",
+    distance_meters: 0,
+    road: "Aziziyah",
+    hotel_type: "ECONOMY",
+    shuttle: true,
+    code: "MAK-WAQAR",
+  },
+  "al kiswah tower / emmar grand|makkah": {
+    name: "AL KISWAH TOWER / EMMAR GRAND",
+    city: "Makkah",
+    distance_meters: 1100,
+    road: "Ibrahim Khalil Road",
+    hotel_type: "3 STAR",
+    shuttle: true,
+    code: "MAK-KISWAH",
+  },
+  "mira ajyad or similar|makkah": {
+    name: "MIRA AJYAD OR SIMILAR",
+    city: "Makkah",
+    distance_meters: 550,
+    road: "Ajyad",
+    hotel_type: "3 STAR",
+    shuttle: false,
+    code: "MAK-MIRA",
+  },
+  "ajiyal taiba|madinah": {
+    name: "AJIYAL TAIBA",
+    city: "Madinah",
+    distance_meters: 250,
+    road: "Markazia (Central)",
+    hotel_type: "3 STAR",
+    shuttle: false,
+    code: "MED-AJIYAL",
+    google_location_link: "https://www.youtube.com/watch?v=YOUR_LINK",
+    video_url: "https://www.youtube.com/results?search_query=ajiyal+taiba",
+  },
+  "any hotel in markazia|madinah": {
+    name: "ANY HOTEL IN MARKAZIA",
+    city: "Madinah",
+    distance_meters: 300,
+    road: "Markazia",
+    hotel_type: "ECONOMY",
+    shuttle: false,
+    code: "MED-ANY",
+  },
+};
+
+export const FIXTURE_FLIGHT_BOARD = {
+  enabled: true,
+  building: false,
+  generated_at: "2026-12-23T09:00:00Z",
+  flights: [
+    // 1. UpSky normal 3-leg Makkah-Madinah-Makkah flight, infant priced (infant_fare_pending: false), fractional prices + omitted sharing on FUNDAQ BILAL
+    {
+      flight_id: `${UPSKY_PORTAL_HASH}_3701`,
+      airline: "airblue",
+      airline_code: "PA",
+      seats: 12,
+      from_price: 231_500.34,
+      flight_details: {
+        flight_number: "PA 470",
+        flight_type: "Non-Stop",
+        departure_city: "LHE",
+        departure_city_name: "Lahore",
+        arrival_city: "JED",
+        arrival_city_name: "Jeddah",
+        departure_datetime: "2027-01-10T23:00:00",
+        arrival_datetime: "2027-01-11T03:15:00",
+        baggage_weight: "OB 20/ IB 30+10 IKG HAND CARRY",
+        return_trip: {
+          flight_number: "PA 471",
+          departure_city: "JED",
+          arrival_city: "LHE",
+          departure_datetime: "2027-01-30T04:30:00",
+          arrival_datetime: "2027-01-30T11:35:00",
+          baggage_weight: "30+10 IKG",
+        },
+      },
+      package_days: 21,
+      infant_fare_pending: false,
+      departure_date: "2027-01-10",
+      departure_city: "Lahore",
+      rows: [
+        {
+          hotels: [
+            { name: "FUNDAQ BILAL", city: "Makkah", nights: 5, distance_meters: 950 },
+            { name: "AJIYAL TAIBA", city: "Madinah", nights: 10, distance_meters: 250 },
+            { name: "FUNDAQ BILAL", city: "Makkah", nights: 5, distance_meters: 950 },
+          ],
+          num_days: 20,
+          package_name: "21D Economy Split Stay",
+          prices: {
+            sharing: null,
+            quint: 231_500.34,
+            quad: 238_999.68,
+            triple: 249_100.5,
+            double: 268_400.88,
+          },
+          from_price: 231_500.34,
+        },
+      ],
+    },
+    // 2. UpSky corrupted inverted-date flight (fixid=3797: dep 2027-01-15, ret 2027-01-04 = -11d) -> MUST BE QUARANTINED BEFORE ?flight=
+    {
+      flight_id: `${UPSKY_PORTAL_HASH}_3797`,
+      airline: "airblue",
+      airline_code: "PA",
+      seats: 10,
+      from_price: 219_000,
+      flight_details: {
+        flight_number: "PA 472",
+        flight_type: "Non-Stop",
+        departure_city: "LHE",
+        arrival_city: "JED",
+        departure_datetime: "2027-01-15T22:00:00",
+        arrival_datetime: "2027-01-16T02:00:00",
+        return_trip: {
+          flight_number: "PA 473",
+          departure_city: "JED",
+          arrival_city: "LHE",
+          departure_datetime: "2027-01-04T04:00:00",
+          arrival_datetime: "2027-01-04T11:00:00",
+        },
+      },
+      package_days: 21,
+      infant_fare_pending: true,
+      departure_date: "2027-01-15",
+      rows: [
+        {
+          hotels: [
+            { name: "SAWAD & AFKAR", city: "Makkah", nights: 10, distance_meters: 0 },
+            { name: "AJIYAL TAIBA", city: "Madinah", nights: 10, distance_meters: 250 },
+          ],
+          num_days: 20,
+          package_name: "21D Corrupted Dates",
+          prices: { sharing: 219_000 },
+        },
+      ],
+    },
+    // 3a & 3b. Duplicate physical flight pair on SkyPass (same flight/date/route; sky-b is cheaper & has more seats -> winner)
+    {
+      flight_id: `${SKYPASS_PORTAL_HASH}_sky-a`,
+      airline: "Flynas",
+      airline_code: "XY",
+      seats: 4,
+      from_price: 255_000,
+      flight_details: {
+        flight_number: "XY 316",
+        flight_type: "Non-Stop",
+        departure_city: "ISB",
+        arrival_city: "JED",
+        departure_datetime: "2027-01-12T06:00:00",
+        arrival_datetime: "2027-01-12T09:30:00",
+        baggage_weight: "20+7 KG",
+        return_trip: {
+          flight_number: "XY 315",
+          departure_city: "JED",
+          arrival_city: "ISB",
+          departure_datetime: "2027-01-27T11:00:00",
+          arrival_datetime: "2027-01-27T18:00:00",
+        },
+      },
+      package_days: 15,
+      infant_fare_pending: true,
+      departure_date: "2027-01-12",
+      rows: [
+        {
+          hotels: [
+            { name: "SAWAD & AFKAR", city: "Makkah", nights: 7, distance_meters: 0 },
+            { name: "AJIYAL TAIBA", city: "Madinah", nights: 7, distance_meters: 250 },
+          ],
+          num_days: 14,
+          package_name: "15D SkyPass Expensive Dup",
+          prices: { sharing: 255_000, quad: 262_000 },
+        },
+      ],
+    },
+    {
+      flight_id: `${SKYPASS_PORTAL_HASH}_sky-b`,
+      airline: "Flynas",
+      airline_code: "XY",
+      seats: 9,
+      seats_plus: true,
+      from_price: 248_000,
+      flight_details: {
+        flight_number: "XY 0316",
+        flight_type: "Non-Stop",
+        departure_city: "ISB",
+        arrival_city: "JED",
+        departure_datetime: "2027-01-12T06:00:00",
+        arrival_datetime: "2027-01-12T09:30:00",
+        baggage_weight: "OB 20/ IB 30+10 IKG HAND CARRY",
+        return_trip: {
+          flight_number: "XY 315",
+          departure_city: "JED",
+          arrival_city: "ISB",
+          departure_datetime: "2027-01-27T11:00:00",
+          arrival_datetime: "2027-01-27T18:00:00",
+        },
+      },
+      package_days: 15,
+      infant_fare_pending: true,
+      departure_date: "2027-01-12",
+      rows: [
+        {
+          hotels: [
+            { name: "SAWAD & AFKAR", city: "Makkah", nights: 7, distance_meters: 0 },
+            { name: "AJIYAL TAIBA", city: "Madinah", nights: 7, distance_meters: 250 },
+          ],
+          num_days: 14,
+          package_name: "15D SkyPass Best Dup",
+          prices: { sharing: 248_000, quad: 255_000 },
+        },
+      ],
+    },
+    // 4. portal_6a47f395 Saudia anomaly: airline_code = "SAUDI ARABIAN AIRLINES", return airline_code = null, bare numeric "739"
+    {
+      flight_id: `${SAUDIA_PORTAL_HASH}_901`,
+      airline: "Saudi Arabian Airlines",
+      airline_code: "SAUDI ARABIAN AIRLINES",
+      seats: 15,
+      from_price: 264_000,
+      flight_details: {
+        flight_number: "739",
+        flight_type: "Non-Stop",
+        departure_city: "KHI",
+        arrival_city: "JED",
+        departure_datetime: "2027-01-18T10:00:00",
+        arrival_datetime: "2027-01-18T13:30:00",
+        baggage_weight: "23+23+7 KG",
+        return_trip: {
+          airline_code: null,
+          flight_number: "740",
+          departure_city: "JED",
+          arrival_city: "KHI",
+          departure_datetime: "2027-02-02T15:00:00",
+          arrival_datetime: "2027-02-02T22:00:00",
+        },
+      },
+      package_days: 16,
+      infant_fare_pending: true,
+      departure_date: "2027-01-18",
+      rows: [
+        {
+          hotels: [
+            { name: "AL KISWAH TOWER / EMMAR GRAND", city: "Makkah", nights: 8, distance_meters: 1100 },
+            { name: "AJIYAL TAIBA", city: "Madinah", nights: 7, distance_meters: 250 },
+          ],
+          num_days: 15,
+          package_name: "16D Saudia Bare Flight No",
+          prices: { sharing: 264_000, quad: 272_000 },
+        },
+      ],
+    },
+    // 5. Flydubai 1-stop via DXB landing MED with 2-leg madinah_makkah sequence
+    {
+      flight_id: `${PLUS_PORTAL_HASH}_fz-med`,
+      airline: "Flydubai",
+      airline_code: "FZ",
+      seats: 7,
+      seats_plus: true,
+      from_price: 275_000,
+      flight_details: {
+        flight_number: "FZ 392 / FZ 827",
+        flight_type: "1-Stop",
+        departure_city: "LHE",
+        arrival_city: "MED",
+        departure_datetime: "2027-01-20T03:45:00",
+        arrival_datetime: "2027-01-20T12:10:00",
+        baggage_weight: "30+7 KG",
+        segments: [
+          {
+            flight_no: "FZ 392",
+            origin: "LHE",
+            destination: "DXB",
+            dep_date: "2027-01-20",
+            dep_time: "03:45",
+            arr_time: "06:30",
+          },
+          {
+            flight_no: "FZ 827",
+            origin: "DXB",
+            destination: "MED",
+            dep_date: "2027-01-20",
+            dep_time: "09:15",
+            arr_time: "12:10",
+          },
+        ],
+        return_trip: {
+          flight_number: "FZ 828 / FZ 391",
+          departure_city: "MED",
+          arrival_city: "LHE",
+          departure_datetime: "2027-02-03T13:15:00",
+          arrival_datetime: "2027-02-04T02:15:00",
+          segments: [
+            {
+              flight_no: "FZ 828",
+              origin: "MED",
+              destination: "DXB",
+              dep_date: "2027-02-03",
+              dep_time: "13:15",
+              arr_time: "17:45",
+            },
+            {
+              flight_no: "FZ 391",
+              origin: "DXB",
+              destination: "LHE",
+              dep_date: "2027-02-03",
+              arr_date: "2027-02-04",
+              dep_time: "22:00",
+              arr_time: "02:15",
+            },
+          ],
+        },
+      },
+      package_days: 15,
+      infant_fare_pending: true,
+      departure_date: "2027-01-20",
+      rows: [
+        {
+          hotels: [
+            { name: "AJIYAL TAIBA", city: "Madinah", nights: 7, distance_meters: 250 },
+            { name: "MIRA AJYAD OR SIMILAR", city: "Makkah", nights: 7, distance_meters: 550 },
+          ],
+          num_days: 14,
+          package_name: "15D Madinah First Flydubai",
+          prices: { sharing: 275_000, quad: 285_000 },
+        },
+      ],
+    },
+    // 6. Soon-departing flight (todayPkt + 1d -> excluded when minLeadDays: 2)
+    {
+      flight_id: `${UPSKY_PORTAL_HASH}_soon`,
+      airline: "airblue",
+      airline_code: "PA",
+      seats: 2,
+      from_price: 220_000,
+      flight_details: {
+        flight_number: "PA 474",
+        flight_type: "Non-Stop",
+        departure_city: "LHE",
+        arrival_city: "JED",
+        departure_datetime: "2026-12-24T23:00:00",
+        return_trip: {
+          flight_number: "PA 475",
+          departure_city: "JED",
+          arrival_city: "LHE",
+          departure_datetime: "2027-01-08T04:00:00",
+        },
+      },
+      package_days: 15,
+      infant_fare_pending: true,
+      departure_date: "2026-12-24",
+      rows: [
+        {
+          hotels: [
+            { name: "WAQAR ROTANA", city: "Makkah", nights: 7, distance_meters: 0 },
+            { name: "AJIYAL TAIBA", city: "Madinah", nights: 7, distance_meters: 250 },
+          ],
+          num_days: 14,
+          package_name: "15D Departing Tomorrow",
+          prices: { sharing: 220_000 },
+        },
+      ],
+    },
+  ],
+  hotels: FIXTURE_BOARD_HOTELS,
+};
+
+export const FIXTURE_AGENCY_TICKETS = [
+  // 1. Expired UpSky fixid=3769 (2026-12-18 < 2026-12-23) -> quarantined!
+  {
+    _id: `${UPSKY_PORTAL_HASH}_3769`,
+    trip_type: "Round-trip",
+    departure_trip: {
+      flight_type: "1-Stop",
+      airline: "airblue",
+      flight_number: "PA 470",
+      departure_datetime: "2026-12-18T23:00:00",
+      arrival_datetime: "2026-12-19T03:15:00",
+      departure_city: "LHE",
+      arrival_city: "JED",
+    },
+    return_trip: null,
+    adult_selling: 175_000,
+    child_selling: 175_000,
+    infant_selling: 35_000,
+    available_seats: 1,
+    seats_plus: false,
+    umrah_seat: true,
+    is_active: true,
+    meal: true,
+    legs: [
+      { flight_no: "PA 470", origin: "LHE", destination: "JED", dep_date: "2026-12-18", dep_time: "23:00", arr_time: "03:15", baggage: "20 KG" },
+      { flight_no: "PA 471", origin: "JED", destination: "LHE", dep_date: "2027-01-07", dep_time: "04:30", arr_time: "11:35", baggage: "30 KG" },
+    ],
+  },
+  // 2. Live UpSky matching board flight 3701 — has SAER's false "1-Stop" on a 2-leg direct round-trip + object baggage_split!
+  {
+    _id: `${UPSKY_PORTAL_HASH}_3701`,
+    trip_type: "Round-trip",
+    departure_trip: {
+      flight_type: "1-Stop",
+      airline: "airblue",
+      flight_number: "PA 470",
+      departure_datetime: "2027-01-10T23:00:00",
+      arrival_datetime: "2027-01-11T03:15:00",
+      departure_city: "LHE",
+      arrival_city: "JED",
+      baggage_weight: "20 KG",
+    },
+    return_trip: null,
+    adult_selling: 175_000,
+    child_selling: 175_000,
+    infant_selling: 35_000,
+    total_seats: 16,
+    available_seats: 12,
+    seats_plus: false,
+    umrah_seat: true,
+    is_active: true,
+    meal: true,
+    tour_id: "3701",
+    group_id: "grp-99",
+    group_price_detail_id: 4412,
+    group_cat: "UMRAH GROUP",
+    sector: "LHE-JED-LHE",
+    sector_name: "LAHORE JEDDAH LAHORE",
+    all_flights: ["PA 470", "PA 471"],
+    times: ["23:00 - 03:15", "04:30 - 11:35"],
+    baggage: ["20 KG", "30 KG"],
+    baggage_split: [
+      { checked: "20 KG", checked_kg: 20, hand: "7 KG", hand_kg: 7, raw: "20 KG", parsed: true },
+      { checked: "30 KG", checked_kg: 30, hand: "7 KG", hand_kg: 7, raw: "30 KG", parsed: true },
+    ],
+    ret_raw: "30-01-2027",
+    legs: [
+      { flight_no: "PA 470", origin: "LHE", destination: "JED", dep_date: "2027-01-10", dep_time: "23:00", arr_time: "03:15", baggage: "20 KG" },
+      { flight_no: "PA 471", origin: "JED", destination: "LHE", dep_date: "2027-01-30", dep_time: "04:30", arr_time: "11:35", baggage: "30 KG" },
+    ],
+  },
+  // 3. SkyPass Umrah ticket with seats_plus + IKG typo + unknown meal (null!)
+  {
+    _id: `${SKYPASS_PORTAL_HASH}_sky-b`,
+    trip_type: "Round-trip",
+    departure_trip: {
+      flight_type: "1-Stop",
+      airline: "Flynas",
+      flight_number: "XY 316",
+      departure_datetime: "2027-01-12T06:00:00",
+      arrival_datetime: "2027-01-12T09:30:00",
+      departure_city: "ISB",
+      arrival_city: "JED",
+    },
+    return_trip: null,
+    adult_selling: 162_000,
+    child_selling: 0,
+    infant_selling: 0,
+    available_seats: 9,
+    seats_plus: true,
+    umrah_seat: true,
+    is_active: true,
+    meal: null,
+    group_cat: "umrah group",
+    sector: "ISB-JED-ISB",
+    baggage: ["OB 20/ IB 30+10 IKG HAND CARRY"],
+    legs: [
+      { flight_no: "XY 316", origin: "ISB", destination: "JED", dep_date: "2027-01-12", dep_time: "06:00", arr_time: "09:30" },
+      { flight_no: "XY 315", origin: "JED", destination: "ISB", dep_date: "2027-01-27", dep_time: "11:00", arr_time: "18:00" },
+    ],
+  },
+  // 4. Flydubai true 4-leg 1-stop round-trip LHE->DXB->MED->DXB->LHE
+  {
+    _id: `${PLUS_PORTAL_HASH}_fz-med`,
+    trip_type: "Round-trip",
+    departure_trip: {
+      flight_type: "1-Stop",
+      airline: "Flydubai",
+      flight_number: "FZ 392",
+      departure_datetime: "2027-01-20T03:45:00",
+      arrival_datetime: "2027-01-20T06:30:00",
+      departure_city: "LHE",
+      arrival_city: "DXB",
+    },
+    return_trip: null,
+    adult_selling: 194_000,
+    available_seats: 7,
+    seats_plus: true,
+    umrah_seat: true,
+    is_active: true,
+    meal: true,
+    legs: [
+      { flight_no: "FZ 392", origin: "LHE", destination: "DXB", dep_date: "2027-01-20", dep_time: "03:45", arr_time: "06:30", baggage: "30 KG" },
+      { flight_no: "FZ 827", origin: "DXB", destination: "MED", dep_date: "2027-01-20", dep_time: "09:15", arr_time: "12:10", baggage: "30 KG" },
+      { flight_no: "FZ 828", origin: "MED", destination: "DXB", dep_date: "2027-02-03", dep_time: "13:15", arr_time: "17:45", baggage: "30 KG" },
+      { flight_no: "FZ 391", origin: "DXB", destination: "LHE", dep_date: "2027-02-03", arr_date: "2027-02-04", dep_time: "22:00", arr_time: "02:15", baggage: "30 KG" },
+    ],
+  },
+  // 5. Air Arabia 1-stop one-way MUX -> SHJ -> ELQ (final destination MUST be ELQ, via SHJ, ksa_one_way!)
+  {
+    _id: `${SKYPASS_PORTAL_HASH}_g9-elq`,
+    trip_type: "One-way",
+    group_cat: "KSA ONE WAY",
+    departure_trip: {
+      flight_type: "1-Stop",
+      airline: "Air Arabia",
+      flight_number: "G9 559",
+      departure_datetime: "2027-01-16T04:00:00",
+      departure_city: "MUX",
+      arrival_city: "SHJ",
+    },
+    return_trip: null,
+    adult_selling: 84_500,
+    available_seats: 6,
+    umrah_seat: false,
+    is_active: true,
+    legs: [
+      { flight_no: "G9 559", origin: "MUX", destination: "SHJ", dep_date: "2027-01-16", dep_time: "04:00", arr_time: "06:15", baggage: "20 KG" },
+      { flight_no: "G9 175", origin: "SHJ", destination: "ELQ", dep_date: "2027-01-16", dep_time: "08:30", arr_time: "09:45", baggage: "20 KG" },
+    ],
+  },
+  // 6. Trailing punctuation anomaly: "PESHAWAR-DUBAI." -> PEW -> DXB
+  {
+    _id: `${SKYPASS_PORTAL_HASH}_pew-dxb`,
+    trip_type: "One-way",
+    group_cat: "UAE ONE WAY",
+    airline: "AirSial",
+    airline_code: "PF",
+    sector_name: "PESHAWAR-DUBAI.",
+    departure_date: "2027-01-19",
+    flight_number: "PF 784",
+    adult_selling: 62_000,
+    available_seats: 8,
+    umrah_seat: false,
+    is_active: true,
+  },
+];
+
+export const FIXTURE_LAND_ONLY_SEARCH = {
+  results: [
+    {
+      id: "land-101",
+      sid: "sid-land-101",
+      display_name: "15D Land Economy (Sawad & Afkar + Ajiyal Taiba)",
+      package_name: "15D Land Economy",
+      booking_tag: "LAND-STD",
+      num_days: 14,
+      transport: "AC Bus",
+      hotels: [
+        {
+          name: "SAWAD & AFKAR",
+          city: "Makkah",
+          nights: 7,
+          distance_meters: 0,
+          check_in: "2027-01-13",
+          check_out: "2027-01-20",
+        },
+        {
+          name: "AJIYAL TAIBA",
+          city: "Madinah",
+          nights: 7,
+          distance_meters: 250,
+          check_in: "2027-01-20",
+          check_out: "2027-01-27",
+        },
+      ],
+      prices: {
+        sharing: { adult: 84_500, child_without_bed: 69_025, infant: 42_230 },
+        quad: { adult: 92_000, child_without_bed: 69_025, infant: 42_230 },
+        triple: { adult: 101_000, child_without_bed: 69_025, infant: 42_230 },
+        double: { adult: 118_500, child_without_bed: 69_025, infant: 42_230 },
+      },
+    },
+    {
+      id: "land-102",
+      sid: "sid-land-102",
+      display_name: "15D Land Deluxe (Mira Ajyad + Ajiyal Taiba)",
+      package_name: "15D Land Deluxe",
+      booking_tag: "LAND-DLX",
+      num_days: 14,
+      transport: "AC Bus",
+      hotels: [
+        {
+          name: "MIRA AJYAD OR SIMILAR",
+          city: "Makkah",
+          nights: 7,
+          distance_meters: 550,
+          check_in: "2027-01-13",
+          check_out: "2027-01-20",
+        },
+        {
+          name: "AJIYAL TAIBA",
+          city: "Madinah",
+          nights: 7,
+          distance_meters: 250,
+          check_in: "2027-01-20",
+          check_out: "2027-01-27",
+        },
+      ],
+      prices: {
+        sharing: { adult: 96_000, child_without_bed: 69_025, infant: 42_230 },
+        quad: { adult: 105_000, child_without_bed: 69_025, infant: 42_230 },
+        triple: { adult: 116_000, child_without_bed: 69_025, infant: 42_230 },
+        double: { adult: 134_000, child_without_bed: 69_025, infant: 42_230 },
+      },
+    },
+  ],
+};
+
+export const FIXTURE_HOTEL_STAYS = {
+  roe: 75.5,
+  makkah_hotels: [
+    {
+      name: "FUNDAQ BILAL",
+      city: "Makkah",
+      code: "MAK-BILAL",
+      distance_meters: 950,
+      road: "Ibrahim Khalil Road",
+      shuttle: false,
+      stars: 0,
+      // Exact multiples of 75.50 PKR/SAR: quad 90 SAR = 6795, triple 120 SAR = 9060, double 180 SAR = 13590, room 360 SAR = 27180; sharing omitted!
+      sharing_rate_pkr: null,
+      quad_rate_pkr: 6_795,
+      triple_rate_pkr: 9_060,
+      double_rate_pkr: 13_590,
+      room_rate_pkr: 27_180,
+    },
+    {
+      name: "SAWAD & AFKAR",
+      city: "Makkah",
+      code: "",
+      distance_meters: 0,
+      road: "Ajyad",
+      shuttle: false,
+      stars: 3,
+      // sharing 80 SAR = 6040, quad 100 SAR = 7550, double 200 SAR = 15100, room 400 SAR = 30200
+      sharing_rate_pkr: 6_040,
+      quad_rate_pkr: 7_550,
+      triple_rate_pkr: 10_042, // ~133 SAR
+      double_rate_pkr: 15_100,
+      room_rate_pkr: 30_200,
+    },
+    {
+      name: "AL KISWAH TOWER / EMMAR GRAND",
+      city: "Makkah",
+      code: "MAK-KISWAH",
+      distance_meters: 1100,
+      road: "Ibrahim Khalil Road",
+      shuttle: true,
+      stars: 3,
+      sharing_rate_pkr: null,
+      quad_rate_pkr: 9_060, // 120 SAR
+      triple_rate_pkr: 12_080, // 160 SAR
+      double_rate_pkr: 18_120, // 240 SAR
+      room_rate_pkr: 36_240, // 480 SAR
+    },
+  ],
+  madinah_hotels: [
+    {
+      name: "AJIYAL TAIBA",
+      city: "Madinah",
+      code: "MED-AJIYAL",
+      distance_meters: 250,
+      road: "Markazia (Central)",
+      shuttle: false,
+      stars: 3,
+      // sharing 100 SAR = 7550, quad 120 SAR = 9060, triple 150 SAR = 11325, double 220 SAR = 16610, room 440 SAR = 33220
+      sharing_rate_pkr: 7_550,
+      quad_rate_pkr: 9_060,
+      triple_rate_pkr: 11_325,
+      double_rate_pkr: 16_610,
+      room_rate_pkr: 33_220,
+    },
+    {
+      name: "ANY HOTEL IN MARKAZIA",
+      city: "Madinah",
+      code: "MED-ANY",
+      distance_meters: 300,
+      sharing_rate_pkr: 5_285,
+    },
+  ],
+};

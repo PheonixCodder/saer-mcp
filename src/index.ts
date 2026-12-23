@@ -1,12 +1,18 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { LocalCore, shapes, type Core } from "./core.js";
+import { LocalCore, SAER_MCP_VERSION, shapes, type Core } from "./core.js";
 import { logger } from "./logger.js";
 import { TaskTracker } from "./patience.js";
 import { SAER_PLAYBOOK } from "./playbook.js";
 import { RemoteCore } from "./remote.js";
-import { DEFAULT_PORT, startCoordinatorServer } from "./server.js";
+import {
+  DEFAULT_PORT,
+  assertCoordinatorRole,
+  startCoordinatorServer,
+  type CoordinatorHandle,
+} from "./server.js";
 
 const tracker = new TaskTracker(45_000);
 
@@ -16,25 +22,50 @@ function toJsonContent(value: unknown) {
   };
 }
 
-async function main(): Promise<void> {
+/**
+ * Registers idempotent `SIGINT`/`SIGTERM` handlers so stopping the owner MCP process
+ * closes the HTTP coordinator and removes its owned `~/.saer-mcp/token` cleanly.
+ */
+export function registerShutdownHandlers(
+  coord: Pick<CoordinatorHandle, "close">,
+  exitFn: (code: number) => void = (code) => process.exit(code),
+): () => void {
+  let shuttingDown = false;
+  const handleShutdown = (): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void coord
+      .close()
+      .catch(() => undefined)
+      .finally(() => exitFn(0));
+  };
+  process.on("SIGINT", handleShutdown);
+  process.on("SIGTERM", handleShutdown);
+  return () => {
+    process.off("SIGINT", handleShutdown);
+    process.off("SIGTERM", handleShutdown);
+  };
+}
+
+export async function main(): Promise<void> {
   const localCore = new LocalCore(DEFAULT_PORT);
   const coord = await startCoordinatorServer(localCore, { port: DEFAULT_PORT });
-  if (coord.role === "none") {
-    throw new Error(
-      `Port ${coord.port} is already occupied by an unresponsive or non-saer-mcp process; refusing uncoordinated startup.`,
-    );
-  }
+  assertCoordinatorRole(coord);
   const core: Core =
     coord.role === "client" ? new RemoteCore(coord.port) : localCore;
+
+  registerShutdownHandlers(coord);
 
   logger.info("saer-mcp coordinator initialized", {
     role: coord.role,
     port: coord.port,
+    version: SAER_MCP_VERSION,
+    transport: "direct_http",
   });
 
   const server = new McpServer({
     name: "saer-mcp",
-    version: "0.1.0",
+    version: SAER_MCP_VERSION,
   });
 
   server.registerResource(
@@ -43,7 +74,7 @@ async function main(): Promise<void> {
     {
       title: "SAER.PK Agent Portal Operational Playbook",
       description:
-        "Domain rules, 2FA session recovery, portal markup stripping, and read-only safety invariants for agent.saer.pk.",
+        "Direct HTTP v2.1 rules, Bearer JWT rotation, rolling hourly quota guards, portal provenance, and read-only safety invariants for api.saer.pk.",
       mimeType: "text/markdown",
     },
     async () => ({
@@ -60,9 +91,9 @@ async function main(): Promise<void> {
   server.registerTool(
     "saer_status",
     {
-      title: "SAER.PK Portal Status",
+      title: "SAER.PK Portal Status (Direct HTTP v2.1)",
       description:
-        "Call this first. Checks Chrome CDP (:9335), single-owner coordinator (:8789), active agent.saer.pk session, read-only LEDGER balance, and active Profile > Markup.",
+        "Call this first. Checks single-owner coordinator (:8789), direct HTTP Bearer JWT health, rolling hourly quota usage, :59..:03 reload window, active agency balance, and Profile > Markup.",
       inputSchema: shapes.status,
     },
     async (args) =>
@@ -74,7 +105,7 @@ async function main(): Promise<void> {
     {
       title: "SAER.PK Live Inventory & Hotel Catalog Summary",
       description:
-        "Instant <1s catalog of all live departure dates, gateways, airlines, Makkah/Madinah roads, and the 72-hotel directory (filterable by city, road, max distance, and walking-only).",
+        "Catalog of live departure dates, gateways, airlines, Makkah/Madinah roads, and contracted Haramain hotels (filterable by city, road, max distance, and walking-only).",
       inputSchema: shapes.inventorySummary,
     },
     async (args) =>
@@ -108,12 +139,15 @@ async function main(): Promise<void> {
     {
       title: "Search SAER.PK Full Umrah Packages (All Flights)",
       description:
-        "Searches and ranks Full Umrah Packages from SAER.PK's All Flights board by origin/airline aliases, dates, duration, room tiers, Haram distance, Makkah/Madinah road, hotels, family counts, Ziyarat, and margin guard with near-miss diagnostics.",
+        "Searches and ranks Full Umrah Packages from SAER.PK's All Flights board by origin/airline aliases, dates, duration, room tiers, Haram distance, Makkah/Madinah road, hotels, family counts, Ziyarat, and margin guard.",
       inputSchema: shapes.packagesSearch,
     },
     async (args) =>
       toJsonContent(
-        await tracker.runPatient("saer_packages_search", core.packagesSearch(args)),
+        await tracker.runPatient(
+          "saer_packages_search",
+          core.packagesSearch(args),
+        ),
       ),
   );
 
@@ -144,7 +178,10 @@ async function main(): Promise<void> {
     },
     async (args) =>
       toJsonContent(
-        await tracker.runPatient("saer_packages_compare", core.packagesCompare(args)),
+        await tracker.runPatient(
+          "saer_packages_compare",
+          core.packagesCompare(args),
+        ),
       ),
   );
 
@@ -153,12 +190,15 @@ async function main(): Promise<void> {
     {
       title: "Expand All Hotel Packages for a SAER.PK Flight",
       description:
-        "Fetches the complete hotel combination matrix (e.g., all 512 rows) and hotel metadata (distance, walking time, road, address, shuttle) for a specific flightId.",
+        "Fetches the complete hotel combination matrix and hotel metadata (distance, walking time, road, address, shuttle) for a specific flightId.",
       inputSchema: shapes.packageDetails,
     },
     async (args) =>
       toJsonContent(
-        await tracker.runPatient("saer_package_details", core.packageDetails(args)),
+        await tracker.runPatient(
+          "saer_package_details",
+          core.packageDetails(args),
+        ),
       ),
   );
 
@@ -184,7 +224,7 @@ async function main(): Promise<void> {
     {
       title: "Search SAER.PK Group Air Tickets",
       description:
-        "Searches and ranks /group-tickets with origin-anchored directional sectors, airline aliases, dates, trip duration, baggage, meal, Adult/Child/Infant-on-request fares, and near-miss diagnostics.",
+        "Searches and ranks /api/flights/agency group tickets in a single quota-safe call with directional sectors, airline aliases, legs[]-derived stops, baggage, meal, and Adult/Child/Infant fares.",
       inputSchema: shapes.ticketsSearch,
     },
     async (args) =>
@@ -241,14 +281,17 @@ async function main(): Promise<void> {
   server.registerTool(
     "saer_export_alramlah",
     {
-      title: "Export Packages & Tickets to Al Ramlah Vendor Sync v2 JSON",
+      title: "Export SAER.PK Inventory to Al Ramlah Vendor Sync v2.1 JSON",
       description:
-        "Exports normalized SAER.PK Umrah packages (All flights & Without flight), Group Air Tickets, optional compact Flight-Matrix grouping (groupByFlightMatrix: true), and Haramain hotel directory (includeCalculatorCatalog: true) into al-ramlah-vendor-sync/v2 JSON. Enforces concurrency = 1 paced expansion capped at maxFlightsToExpand (1..15, default 5) or exact flightIds (max 15).",
+        "Exports normalized SAER.PK Umrah packages (with selective scope: summary, deep_flights, tickets, land_only, hotel_stays, full), portal provenance hashes, CWB/Infant pricing, 12h SAR hotel tariffs, and discount canary into al-ramlah-vendor-sync/v2.1 JSON.",
       inputSchema: shapes.exportAlramlah,
     },
     async (args) =>
       toJsonContent(
-        await tracker.runPatient("saer_export_alramlah", core.exportAlramlah(args)),
+        await tracker.runPatient(
+          "saer_export_alramlah",
+          core.exportAlramlah(args),
+        ),
       ),
   );
 
@@ -257,7 +300,7 @@ async function main(): Promise<void> {
     {
       title: "Push SAER.PK Inventory to Al Ramlah Travels Admin Sync API",
       description:
-        "Builds an al-ramlah-vendor-sync/v2 batch payload (packages[], optional hotelOptions[] Flight-Matrix, tickets[], optional calculatorCatalog.hotels[]) and POSTs it with Bearer authentication to Al Ramlah Travels' /api/admin/vendor-sync endpoint (ALRAMLAH_SYNC_URL / ALRAMLAH_SYNC_TOKEN).",
+        "Builds an al-ramlah-vendor-sync/v2.1 batch payload and POSTs it with Bearer authentication to Al Ramlah Travels' /api/admin/vendor-sync endpoint (ALRAMLAH_SYNC_URL / ALRAMLAH_SYNC_TOKEN).",
       inputSchema: shapes.pushAlramlah,
     },
     async (args) =>
@@ -270,9 +313,15 @@ async function main(): Promise<void> {
   await server.connect(transport);
 }
 
-main().catch((err: unknown) => {
-  logger.error("saer-mcp fatal startup error", {
-    error: err instanceof Error ? err.message : String(err),
+const isEntrypoint =
+  typeof process.argv[1] === "string" &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isEntrypoint) {
+  main().catch((err: unknown) => {
+    logger.error("saer-mcp fatal startup error", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    process.exit(1);
   });
-  process.exit(1);
-});
+}

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import type {
   Core,
   ExportAlramlahResult,
@@ -13,9 +12,18 @@ import type {
   StatusResult,
 } from "./core.js";
 import type { PackageVsTicketAnalysis } from "./domain/land-cost.js";
-import { DEFAULT_PORT, TOKEN_FILE } from "./server.js";
+import {
+  DEFAULT_PORT,
+  TOKEN_FILE,
+  TOKEN_HEADER,
+  readTokenFromFile,
+} from "./server.js";
 import type { PackageExportResult } from "./site/export.js";
-import { SaerCooldownError } from "./site/pacing.js";
+import {
+  SaerAuthExpiredError,
+  SaerCooldownError,
+  SaerTransientReloadError,
+} from "./site/pacing.js";
 import type { TicketsSearchOutput } from "./site/tickets.js";
 
 const DEFAULT_REMOTE_RPC_TIMEOUT_MS = 300_000;
@@ -31,7 +39,7 @@ export class RemoteCore implements Core {
     args: unknown,
     context?: RpcCallContext,
   ): Promise<T> {
-    const token = readFileSync(this.tokenFile, "utf8").trim();
+    const token = readTokenFromFile(this.tokenFile);
     const timeoutSignal = AbortSignal.timeout(DEFAULT_REMOTE_RPC_TIMEOUT_MS);
     const signal = context?.signal
       ? AbortSignal.any([timeoutSignal, context.signal])
@@ -41,7 +49,7 @@ export class RemoteCore implements Core {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-saer-token": token,
+        [TOKEN_HEADER]: token,
       },
       body: JSON.stringify(args ?? {}),
       signal,
@@ -51,8 +59,12 @@ export class RemoteCore implements Core {
     let data: {
       error?: string;
       code?: string;
+      failureKind?: "waf_cooldown" | "totp_required" | "quota_cap" | "transient_reload" | "auth_expired";
       httpStatus?: number;
       cooldownUntilIso?: string;
+      deferredUntilIso?: string;
+      retryAfterSeconds?: number | null;
+      quotaLimited?: boolean;
       reason?: string;
     } = {};
     if (rawText.trim().length > 0) {
@@ -64,11 +76,27 @@ export class RemoteCore implements Core {
     }
 
     if (!res.ok) {
+      if (res.status === 502 && data.code === "TRANSIENT_RELOAD") {
+        throw new SaerTransientReloadError({
+          apiPath: `/api/${method}`,
+          deferredUntilIso:
+            typeof data.deferredUntilIso === "string"
+              ? data.deferredUntilIso
+              : new Date(Date.now() + 4 * 60_000).toISOString(),
+          reason: data.reason ?? data.error,
+        });
+      }
       if (
         res.status === 429 &&
         data.code === "COOLDOWN_ACTIVE" &&
         typeof data.cooldownUntilIso === "string"
       ) {
+        const failureKind =
+          data.failureKind === "totp_required" ||
+          data.failureKind === "quota_cap" ||
+          data.failureKind === "waf_cooldown"
+            ? data.failureKind
+            : undefined;
         throw new SaerCooldownError({
           status:
             typeof data.httpStatus === "number" &&
@@ -78,10 +106,19 @@ export class RemoteCore implements Core {
           reason:
             typeof data.reason === "string" && data.reason.trim()
               ? data.reason
-              : data.error ?? "COOLDOWN_ACTIVE",
+              : (data.error ?? "COOLDOWN_ACTIVE"),
           cooldownUntilIso: data.cooldownUntilIso,
           apiPath: `/api/${method}`,
+          retryAfterSeconds: data.retryAfterSeconds ?? null,
+          failureKind,
+          quotaLimited: Boolean(data.quotaLimited),
         });
+      }
+      if (res.status === 401 && data.code === "AUTH_EXPIRED") {
+        throw new SaerAuthExpiredError(
+          data.error ?? "SAER.PK authentication expired.",
+          { apiPath: `/api/${method}` },
+        );
       }
       throw new Error(
         data.error ?? `saer-mcp owner process answered HTTP ${res.status}`,
@@ -116,6 +153,16 @@ export class RemoteCore implements Core {
     this.call<FormatQuoteResult>("formatQuote", args, context);
   exportAlramlah: Core["exportAlramlah"] = (args, context) =>
     this.call<ExportAlramlahResult>("exportAlramlah", args, context);
+  exportSummary: Core["exportSummary"] = (args, context) =>
+    this.call<ExportAlramlahResult>("exportSummary", args, context);
+  exportDeepFlights: Core["exportDeepFlights"] = (args, context) =>
+    this.call<ExportAlramlahResult>("exportDeepFlights", args, context);
+  exportTickets: Core["exportTickets"] = (args, context) =>
+    this.call<ExportAlramlahResult>("exportTickets", args, context);
+  exportLandPackages: Core["exportLandPackages"] = (args, context) =>
+    this.call<ExportAlramlahResult>("exportLandPackages", args, context);
+  exportHotelStays: Core["exportHotelStays"] = (args, context) =>
+    this.call<ExportAlramlahResult>("exportHotelStays", args, context);
   pushAlramlah: Core["pushAlramlah"] = (args, context) =>
     this.call<PushAlramlahResult>("pushAlramlah", args, context);
 }

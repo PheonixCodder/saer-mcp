@@ -4,13 +4,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
-  mockPageEvaluate,
   mockGetSaerPage,
   mockIsCdpUp,
   mockInspectSessionOnPage,
   mockCheckSaerSession,
 } = vi.hoisted(() => ({
-  mockPageEvaluate: vi.fn(),
   mockGetSaerPage: vi.fn(),
   mockIsCdpUp: vi.fn(async () => false),
   mockInspectSessionOnPage: vi.fn(),
@@ -58,7 +56,12 @@ import {
   formatMultiUmrahWhatsAppQuote,
   formatTicketWhatsAppQuote,
 } from "../../src/formatters/whatsapp-quote.js";
-import { saerApiJson, saerApiJsonBatch } from "../../src/site/api.js";
+import {
+  configureDefaultSaerClient,
+  resetDefaultSaerClient,
+  saerApiJson,
+  saerApiJsonBatch,
+} from "../../src/site/api.js";
 import { exportSaerCustomerSheet } from "../../src/site/export.js";
 import {
   clearPackageCachesForTests,
@@ -91,37 +94,10 @@ function createTempFile(name: string): string {
 }
 
 function wireBrowserEvaluatorWithFetch(fetchImpl: typeof fetch): void {
-  const fakeStorage = new Map<string, string>([["access_token", "fake-jwt-token"]]);
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => fakeStorage.get(key) ?? null,
-    setItem: (key: string, val: string) => {
-      fakeStorage.set(key, val);
-    },
-  });
-  vi.stubGlobal("fetch", fetchImpl);
-  mockPageEvaluate.mockImplementation(
-    async (
-      fn: (arg: { baseUrl: string; path: string; httpMethod: string; payload: unknown }) => Promise<unknown>,
-      arg: { baseUrl: string; path: string; httpMethod: string; payload: unknown },
-    ) => fn(arg),
-  );
-  mockGetSaerPage.mockResolvedValue({ evaluate: mockPageEvaluate });
-  mockInspectSessionOnPage.mockResolvedValue({
-    signedIn: true,
-    requiresLogin: false,
-    requires2fa: false,
-    autoLoginConfigured: false,
-    autoLoginAttempted: false,
-    verifyingSessionTimedOut: false,
-    currentUrl: "https://agent.saer.pk/umrah-packages",
-    agencyName: "Al Ramlah Travels",
-    ledgerBalancePkr: 100_000,
-    portalMarkup: {
-      flightTicketsPkr: 0,
-      groupTicketsPkr: 0,
-      umrahPackagesPkr: 0,
-      detectedFrom: "api",
-    },
+  configureDefaultSaerClient({
+    fetchImpl,
+    accessToken: makeFakeJwt(Math.floor(Date.now() / 1000) + 7_200),
+    sessionFilePath: null,
   });
 }
 
@@ -136,6 +112,7 @@ describe("Spec 0047 P2-W2: SAER.PK Edge-Case Hardening (E-066..E-082)", () => {
     clearPackageCachesForTests();
     clearTicketsCacheForTests();
     resetSaerPacerForTests();
+    resetDefaultSaerClient();
     delete process.env.SAER_RAW_ALREADY_NET;
     vi.clearAllMocks();
   });
@@ -144,6 +121,7 @@ describe("Spec 0047 P2-W2: SAER.PK Edge-Case Hardening (E-066..E-082)", () => {
     clearPackageCachesForTests();
     clearTicketsCacheForTests();
     resetSaerPacerForTests();
+    resetDefaultSaerClient();
     delete process.env.SAER_RAW_ALREADY_NET;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -401,7 +379,7 @@ describe("Spec 0047 P2-W2: SAER.PK Edge-Case Hardening (E-066..E-082)", () => {
     ).toBe(false);
   });
 
-  it("E-068: starts ticket pagination at limit=1000&offset=0, rethrows page-2+ errors, and rejects non-array envelopes", async () => {
+  it("E-068: fetches group tickets in a single limit=1000&landing=0 call (no offset= loop), flags cap truncation, trips breaker on 504, and rejects non-array envelopes", async () => {
     const cooldownFile = createTempFile("cooldown.json");
     setSaerPacerOptionsForTests({ cooldownFilePath: cooldownFile, enforceDelayInTest: false });
 
@@ -416,25 +394,38 @@ describe("Spec 0047 P2-W2: SAER.PK Edge-Case Hardening (E-066..E-082)", () => {
       available_seats: 5,
     }));
 
-    const fetchFailPage2 = vi.fn<typeof fetch>(async (input) => {
+    const fetchCapped = vi.fn<typeof fetch>(async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       seenUrls.push(url);
       if (url.includes("/api/agencies/me/markup")) {
         return new Response(JSON.stringify({ umrah: 0, group_tickets: 0, flights: 0 }), { status: 200 });
       }
-      if (url.includes("offset=0")) {
+      if (url.includes("/api/flights/agency?limit=1000&landing=0")) {
         return new Response(JSON.stringify(fullPage1), { status: 200 });
-      }
-      if (url.includes("offset=1000")) {
-        return new Response("Gateway Timeout", { status: 504 });
       }
       return new Response("Not Found", { status: 404 });
     });
-    wireBrowserEvaluatorWithFetch(fetchFailPage2);
+    wireBrowserEvaluatorWithFetch(fetchCapped);
 
-    await expect(searchGroupTickets({ refresh: true })).rejects.toBeInstanceOf(SaerCooldownError);
+    const cappedOut = await searchGroupTickets({ refresh: true, limit: 0 });
+    expect(cappedOut.ticketsComplete).toBe(false);
+    expect(cappedOut.warnings.some((w) => /limit 1000/i.test(w))).toBe(true);
     expect(seenUrls).not.toContainEqual(expect.stringContaining("limit=10000"));
-    expect(seenUrls).toContainEqual(expect.stringContaining("limit=1000&offset=0&landing=0"));
+    expect(seenUrls).not.toContainEqual(expect.stringContaining("offset="));
+    expect(seenUrls).toContainEqual(expect.stringContaining("/api/flights/agency?limit=1000&landing=0"));
+
+    // 504 on tickets trips breaker cleanly
+    clearTicketsCacheForTests();
+    wireBrowserEvaluatorWithFetch(
+      vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/api/agencies/me/markup")) {
+          return new Response(JSON.stringify({ umrah: 0, group_tickets: 0, flights: 0 }), { status: 200 });
+        }
+        return new Response("Gateway Timeout", { status: 504 });
+      }),
+    );
+    await expect(searchGroupTickets({ refresh: true })).rejects.toBeInstanceOf(SaerCooldownError);
 
     // Non-array envelope throws cleanly
     resetSaerPacerForTests();
@@ -730,24 +721,13 @@ describe("Spec 0047 P2-W2: SAER.PK Edge-Case Hardening (E-066..E-082)", () => {
     );
     await expect(saerApiJson("/api/agencies/me/markup")).rejects.toBeInstanceOf(SaerCooldownError);
 
-    // status() re-reads cooldown after checkSaerSession() trips breaker
+    // status() re-reads cooldown after direct HTTP 403 trips breaker
     resetSaerPacerForTests();
     const cooldown2 = createTempFile("cooldown2.json");
     setSaerPacerOptionsForTests({ cooldownFilePath: cooldown2, enforceDelayInTest: false });
-    mockIsCdpUp.mockResolvedValue(true);
-    mockCheckSaerSession.mockImplementationOnce(async () => {
-      tripSaerCircuitBreaker({
-        status: 403,
-        apiPath: "https://agent.saer.pk/",
-        reason: "Cloudflare challenge during auto-login",
-        cooldownFile: cooldown2,
-      });
-      throw new SaerCooldownError({
-        status: 403,
-        reason: "Cloudflare challenge during auto-login",
-        cooldownUntilIso: new Date(Date.now() + 60_000).toISOString(),
-      });
-    });
+    wireBrowserEvaluatorWithFetch(
+      vi.fn<typeof fetch>(async () => new Response("Forbidden WAF", { status: 403 })),
+    );
     const core = new LocalCore(8789);
     const st = await core.status({ checkLiveSession: true });
     expect(st.cooldown?.status).toBe(403);
@@ -764,7 +744,10 @@ describe("Spec 0047 P2-W2: SAER.PK Edge-Case Hardening (E-066..E-082)", () => {
     expect(normalizeIsoDate("05/12/2026")).toBe("2026-12-05");
     expect(normalizeIsoDate("5 Dec 2026")).toBe("2026-12-05");
     expect(normalizeIsoDate("2026-02-31")).toBe("");
-    expect(normalizeDistanceMeters(-12.4)).toBe(0);
+    expect(normalizeDistanceMeters(-12.4)).toBeNull();
+    expect(normalizeDistanceMeters(0)).toBeNull();
+    expect(normalizeDistanceMeters(49)).toBeNull();
+    expect(normalizeDistanceMeters(50)).toBe(50);
     expect(normalizeDistanceMeters(75_400.6)).toBe(50_000);
 
     // E-079 carrier IATA & bare numeric flight numbers & 12h AM/PM & KSA/UAE categories
