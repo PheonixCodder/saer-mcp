@@ -19,6 +19,8 @@ import {
   clearPackageCachesForTests,
   fetchDiscountCanary,
   fetchHotelStaysTariffs,
+  fetchLandPackages,
+  verifyLivePackagePrice,
 } from "../src/site/packages.js";
 import { clearTicketsCacheForTests } from "../src/site/tickets.js";
 import {
@@ -418,5 +420,329 @@ describe("Spec 0070 AC-4 & AC-5: Portal Provenance, CWB/Infant Pricing, 12h SAR 
     expect(stays.observedRoePkrPerSar).toBe(78.25);
     expect(stays.warnings.some((w) => /ROE drift/i.test(w))).toBe(true);
     expect(stays.hotelTariffHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("sends exact live FastAPI request schemas for /hotel-stays, /search (land-only & with-flight) and parses live raw.stays[].options + object inclusions (covers: AC-3, AC-5)", async () => {
+    const dir = createTempDir();
+    setSaerPacerOptionsForTests({
+      cooldownFilePath: join(dir, "cooldown.json"),
+      quotaFilePath: join(dir, "quota.json"),
+      nowFn: () => Date.UTC(2026, 11, 23, 12, 45, 0),
+      enforceDelayInTest: false,
+    });
+
+    const capturedBodies: Record<string, Array<Record<string, unknown>>> = {};
+
+    const LIVE_HOTEL_STAYS_RESPONSE = {
+      search_id: "stays:live-uuid-01",
+      expires_at: "2026-12-23T13:45:00Z",
+      stays: [
+        {
+          city: "makkah",
+          check_in: "2027-01-13",
+          check_out: "2027-01-20",
+          nights: 7,
+          options: [
+            {
+              key: "0",
+              name: "HOTEL NUMBER ONE 3",
+              city: "Makkah",
+              distance_meters: 1500,
+              hotel_type: "",
+              code: "MAK-0077",
+              road: "Ibrahim Khalil Road",
+              shuttle: true,
+              prices: { double: 13_212.5 },
+              total: 26_425,
+            },
+            {
+              key: "1",
+              name: "FUNDAQ BILAL",
+              city: "Makkah",
+              distance_meters: 1500,
+              hotel_type: "ECONOMY",
+              code: "MAK-0012",
+              road: "Ibrahim Khalil Road",
+              shuttle: null,
+              prices: { double: 17_176.25 },
+              total: 34_352.5,
+            },
+            {
+              key: "6",
+              name: "AL KISWAH TOWER",
+              city: "Makkah",
+              distance_meters: 900,
+              hotel_type: "4 STAR",
+              code: "MAK-0019",
+              road: "Taysir",
+              shuttle: false,
+              prices: { double: 27_746.25 },
+              total: 55_492.5,
+            },
+          ],
+        },
+        {
+          city: "madinah",
+          check_in: "2027-01-20",
+          check_out: "2027-01-27",
+          nights: 7,
+          options: [
+            {
+              key: "0",
+              name: "WAQAR SALMIYA/JOOD MARJAN",
+              city: "Madinah",
+              distance_meters: 1300,
+              hotel_type: "1 STAR",
+              code: "MED-0007",
+              road: "Masjid Bilal side",
+              shuttle: true,
+              prices: { double: 33_031.25 },
+              total: 66_062.5,
+            },
+            {
+              key: "1",
+              name: "RETAJ AL MADINA",
+              city: "Madinah",
+              distance_meters: 1200,
+              hotel_type: "",
+              code: "MED-0054",
+              road: "Qurban Road",
+              shuttle: true,
+              prices: { double: 34_352.5 },
+              total: 68_705,
+            },
+          ],
+        },
+      ],
+      people: { double: 2 },
+      room_types: ["double"],
+    };
+
+    const LIVE_LAND_SEARCH_RESPONSE = {
+      results: [
+        {
+          sid: "54c29be1-d0b2-4233-aa8a-3362305fe715",
+          expires_at: "2026-12-23T13:45:00Z",
+          display_name: "15 Days Umrah Package Economy From Pakistan (Jeddah)",
+          num_days: 15,
+          departure_date: "2027-01-10",
+          departure_location: "",
+          return_date: "2027-01-24",
+          arrival_airport: "JED",
+          exit_airport: "JED",
+          transport: "Jeddah-Makkah | Makkah-Madinah | Madinah-Makkah | Makkah-Jeddah",
+          hotels: [
+            {
+              name: "QASAR AL SHARQ TOWER",
+              city: "Makkah",
+              nights: 7,
+              distance_meters: 2500,
+              check_in: "2027-01-10",
+              check_out: "2027-01-17",
+              code: "MAK-0007",
+              road: "Mansoor Road",
+            },
+            {
+              name: "WAQAR ROTANA",
+              city: "Madinah",
+              nights: 7,
+              distance_meters: 0,
+              check_in: "2027-01-17",
+              check_out: "2027-01-24",
+              code: "MED-0006",
+              road: "ABU AYUB AL ANSARI",
+            },
+          ],
+          ziyarats: [],
+          prices: {
+            double: { adult: 123_196.25 },
+          },
+          primary_room_type: "double",
+          primary_price: 123_196.25,
+          group_total: 246_392.5,
+          inclusions: {
+            visa: true,
+            ticket: false,
+            hotel: true,
+            transport: true,
+          },
+          booking_tag: "flexible",
+        },
+      ],
+    };
+
+    configureDefaultSaerClient({
+      accessToken: "opaque-test-token",
+      sessionFilePath: null,
+      fetchImpl: vi.fn<typeof fetch>(async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const pathOnly = url.replace("https://api.saer.pk", "");
+        if (init?.body && typeof init.body === "string") {
+          capturedBodies[pathOnly] ??= [];
+          capturedBodies[pathOnly]!.push(
+            JSON.parse(init.body) as Record<string, unknown>,
+          );
+        }
+        if (pathOnly === "/api/agencies/me/markup") {
+          return new Response(
+            JSON.stringify({ umrah: 0, group_tickets: 0, flights: 0 }),
+            { status: 200 },
+          );
+        }
+        if (pathOnly === "/api/public-packages/hotel-stays") {
+          return new Response(JSON.stringify(LIVE_HOTEL_STAYS_RESPONSE), {
+            status: 200,
+          });
+        }
+        if (pathOnly === "/api/public-packages/search") {
+          return new Response(JSON.stringify(LIVE_LAND_SEARCH_RESPONSE), {
+            status: 200,
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }),
+    });
+
+    // 1. POST /api/public-packages/hotel-stays exact live request & raw.stays[].options parsing
+    const liveStays = await fetchHotelStaysTariffs({
+      refresh: true,
+      todayPkt: FIXTURE_TODAY_PKT,
+    });
+    expect(capturedBodies["/api/public-packages/hotel-stays"]).toEqual([
+      {
+        stays: [
+          { city: "makkah", check_in: "2027-01-13", check_out: "2027-01-20" },
+          { city: "madinah", check_in: "2027-01-20", check_out: "2027-01-27" },
+        ],
+        adults: 2,
+        children: 0,
+        children_without_bed: 0,
+        infants: 0,
+        is_sharing: false,
+        room_distribution: { Double: 1 },
+      },
+    ]);
+    expect(liveStays.hotels).toHaveLength(5);
+    expect(liveStays.roeDrifted).toBe(false);
+
+    const hNo1 = liveStays.hotels.find((h) => h.name === "HOTEL NUMBER ONE 3");
+    expect(hNo1).toMatchObject({
+      vendorHotelRef: "saer-hotel:MAK-0077",
+      city: "makkah",
+      distanceMeters: 1500,
+      isShuttle: true,
+      sharingExcluded: true,
+      privateRoomNetNightlyPkr: 3_775,
+      nightlyRatesSar: {
+        sharing: null,
+        quad: null,
+        triple: null,
+        double: 25,
+        room: 50,
+      },
+    });
+    const fundaqBilal = liveStays.hotels.find((h) => h.name === "FUNDAQ BILAL");
+    expect(fundaqBilal?.nightlyRatesSar.room).toBe(65);
+    expect(fundaqBilal?.nightlyRatesSar.double).toBe(32.5);
+    expect(fundaqBilal?.privateRoomNetNightlyPkr).toBe(4_908);
+
+    const kiswahLive = liveStays.hotels.find((h) => h.name === "AL KISWAH TOWER");
+    expect(kiswahLive?.stars).toBe(4);
+    expect(kiswahLive?.nightlyRatesSar.room).toBe(105);
+
+    const waqarLive = liveStays.hotels.find(
+      (h) => h.name === "WAQAR SALMIYA/JOOD MARJAN",
+    );
+    expect(waqarLive?.city).toBe("madinah");
+    expect(waqarLive?.stars).toBe(1);
+    expect(waqarLive?.orSimilar).toBe(true);
+    expect(waqarLive?.nightlyRatesSar.room).toBe(125);
+    expect(waqarLive?.privateRoomNetNightlyPkr).toBe(9_438);
+
+    // 2. POST /api/public-packages/search (land-only) exact live request & object inclusions parsing
+    const liveLand = await fetchLandPackages({
+      landingCity: "Jeddah",
+      returnFromCity: "Jeddah",
+      departureDate: "2027-01-10",
+      returnDate: "2027-01-24",
+      makkahNights: 7,
+      madinahNights: 7,
+      adults: 2,
+      childrenWithBed: 0,
+      childrenWithoutBed: 0,
+      infants: 0,
+      isSharing: false,
+      rooms: 1,
+      roomTypes: ["double"],
+    });
+    expect(capturedBodies["/api/public-packages/search"]?.[0]).toEqual({
+      adults: 2,
+      children: 0,
+      children_without_bed: 0,
+      infants: 0,
+      departure_date: "2027-01-10",
+      departure_location: "",
+      return_date: "2027-01-24",
+      arrival_airport: "JED",
+      exit_airport: "JED",
+      custom_nights: [
+        { city: "Makkah", nights: 7 },
+        { city: "Madinah", nights: 7 },
+      ],
+      duration: "15 Days",
+      rooms: 1,
+      is_sharing: false,
+      occupancy_type: "Double",
+      room_distribution: { Double: 1 },
+      children_room_split: null,
+      with_flight: false,
+    });
+    expect(liveLand.candidates).toHaveLength(1);
+    expect(liveLand.candidates[0]).toMatchObject({
+      packageDays: 15,
+      numNights: 14,
+      includesVisa: true,
+      includesTransport: true,
+      rawPrices: {
+        sharing: null,
+        quint: null,
+        quad: null,
+        triple: null,
+        double: 123_196,
+      },
+    });
+    expect(liveLand.candidates[0]?.hotels[0]?.code).toBe("MAK-0007");
+    expect(liveLand.candidates[0]?.hotels[1]?.distanceMeters).toBeNull();
+
+    // 3. verifyLivePackagePrice sends children_room_split: null & Title-Case room_distribution
+    await verifyLivePackagePrice({
+      flightId: "portal_6a47f3cfcb7e30814815e0c8_sky-b",
+      departureDate: "2027-01-05",
+      departureLocation: "Lahore",
+      durationDays: 14,
+      adults: 2,
+      childrenWithBed: 1,
+      childrenWithoutBed: 1,
+      infants: 1,
+      isSharing: false,
+      rooms: 1,
+      roomDistribution: { triple: 1 },
+    });
+    expect(capturedBodies["/api/public-packages/search"]?.[1]).toEqual({
+      adults: 2,
+      children: 1,
+      children_without_bed: 1,
+      infants: 1,
+      departure_date: "2027-01-05",
+      departure_location: "Lahore",
+      rooms: 1,
+      is_sharing: false,
+      occupancy_type: "Triple",
+      room_distribution: { Triple: 1 },
+      children_room_split: null,
+      with_flight: true,
+      flight_id: "portal_6a47f3cfcb7e30814815e0c8_sky-b",
+      duration: "14 Days",
+    });
   });
 });

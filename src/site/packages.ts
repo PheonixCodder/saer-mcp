@@ -18,6 +18,7 @@ import {
   normalizeDistanceMeters,
   normalizeFlightNumber,
   normalizeIsoDate,
+  parseHotelStars,
   sanitizeHotelUrl,
 } from "../domain/aliases.js";
 import { isSaerRawAlreadyNet, type RoomType } from "../domain/pricing.js";
@@ -1788,6 +1789,25 @@ export interface LivePriceVerifyInput {
   roomDistribution?: Record<string, number>;
 }
 
+function toTitleCaseRoomKey(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "Double";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function normalizeRoomDistributionTitleCase(
+  raw: Record<string, number> | undefined,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw) return out;
+  for (const [key, count] of Object.entries(raw)) {
+    if (!Number.isFinite(count) || count <= 0) continue;
+    const titleKey = toTitleCaseRoomKey(key);
+    out[titleKey] = (out[titleKey] ?? 0) + Math.floor(count);
+  }
+  return out;
+}
+
 /**
  * Runs SAER.PK's read-only live price check (`POST /api/public-packages/search` with `with_flight: true`)
  * to confirm exact live checkout pricing & mixed-room totals (Spec 0007 AC-6).
@@ -1801,6 +1821,20 @@ export async function verifyLivePackagePrice(
   resultCount: number;
   results: unknown[];
 }> {
+  const normalizedDistribution = input.isSharing
+    ? {}
+    : normalizeRoomDistributionTitleCase(input.roomDistribution);
+  const distributionKeys = Object.keys(normalizedDistribution);
+  const occupancyType = input.isSharing
+    ? "Sharing"
+    : (distributionKeys[0] ?? "Double");
+  const effectiveRooms = input.isSharing ? 0 : Math.max(1, input.rooms);
+  const roomDistribution = input.isSharing
+    ? {}
+    : distributionKeys.length > 0
+      ? normalizedDistribution
+      : { [occupancyType]: effectiveRooms };
+
   const payload = {
     adults: input.adults,
     children: input.childrenWithBed,
@@ -1808,10 +1842,11 @@ export async function verifyLivePackagePrice(
     infants: input.infants,
     departure_date: input.departureDate,
     departure_location: input.departureLocation,
-    rooms: input.isSharing ? 0 : Math.max(1, input.rooms),
+    rooms: effectiveRooms,
     is_sharing: input.isSharing,
-    occupancy_type: input.isSharing ? "Sharing" : "Double",
-    room_distribution: input.isSharing ? {} : (input.roomDistribution ?? {}),
+    occupancy_type: occupancyType,
+    room_distribution: roomDistribution,
+    children_room_split: null,
     with_flight: true,
     flight_id: input.flightId,
     duration: `${input.durationDays} Days`,
@@ -1871,7 +1906,14 @@ const LandSearchResultItemSchema = z
     makkahDistance: z.number().nullable().optional(),
     madinahDistance: z.number().nullable().optional(),
     transport: z.string().optional().default(""),
-    inclusions: z.union([z.array(z.string()), z.string()]).nullable().optional(),
+    inclusions: z
+      .union([
+        z.array(z.string()),
+        z.string(),
+        z.record(z.string(), z.unknown()),
+      ])
+      .nullable()
+      .optional(),
     primary_room_type: z.string().optional().default("quad"),
     primary_price: z.number().optional().default(0),
     group_total: z.number().optional().default(0),
@@ -1952,6 +1994,14 @@ export async function fetchLandPackages(
 
   const arrivalAirport = normalizeCityCode(input.landingCity) || "JED";
   const exitAirport = normalizeCityCode(input.returnFromCity) || "JED";
+  const effectiveRooms = input.isSharing ? 0 : Math.max(1, input.rooms);
+  const customNights: Array<{ city: string; nights: number }> = [];
+  if (input.makkahNights > 0) {
+    customNights.push({ city: "Makkah", nights: input.makkahNights });
+  }
+  if (input.madinahNights > 0) {
+    customNights.push({ city: "Madinah", nights: input.madinahNights });
+  }
 
   const payload = {
     adults: input.adults,
@@ -1959,26 +2009,20 @@ export async function fetchLandPackages(
     children_without_bed: input.childrenWithoutBed,
     infants: input.infants,
     departure_date: input.departureDate,
+    departure_location: "",
     return_date: input.returnDate,
     arrival_airport: arrivalAirport,
     exit_airport: exitAirport,
-    landing_city: input.landingCity,
-    return_city: input.returnFromCity,
-    makkah_nights: input.makkahNights,
-    madinah_nights: input.madinahNights,
-    custom_nights: {
-      makkah: input.makkahNights,
-      madinah: input.madinahNights,
-    },
-    rooms: input.isSharing ? 0 : Math.max(1, input.rooms),
+    custom_nights: customNights,
+    duration: `${totalNights + 1} Days`,
+    rooms: effectiveRooms,
     is_sharing: input.isSharing,
     occupancy_type: occupancyType,
     room_distribution: input.isSharing
       ? {}
-      : { [roomDistributionKey]: Math.max(1, input.rooms) },
-    children_room_split: {},
+      : { [occupancyType]: effectiveRooms },
+    children_room_split: null,
     with_flight: false,
-    duration: `${totalNights + 1} Days`,
   };
 
   const markup = await readPortalMarkupSafely({
@@ -2008,22 +2052,30 @@ export async function fetchLandPackages(
     if (!/\bHTTP\s+(?:400|422)\b/i.test(msg)) {
       throw err;
     }
+    const fallbackOccupancy = input.isSharing ? "Sharing" : "Double";
     raw = await saerApiJson<{ results?: unknown[] }>(
       "/api/public-packages/search",
       {
         method: "POST",
         body: {
-          adults: input.adults,
+          adults: Math.max(1, input.adults),
           children: input.childrenWithBed,
+          children_without_bed: input.childrenWithoutBed,
           infants: input.infants,
           departure_date: input.departureDate,
+          departure_location: "",
           return_date: input.returnDate,
-          landing_city: input.landingCity,
-          return_city: input.returnFromCity,
-          makkah_nights: input.makkahNights,
-          madinah_nights: input.madinahNights,
-          rooms: input.isSharing ? 0 : Math.max(1, input.rooms),
+          arrival_airport: arrivalAirport,
+          exit_airport: exitAirport,
+          custom_nights: customNights,
+          duration: `${totalNights + 1} Days`,
+          rooms: effectiveRooms,
           is_sharing: input.isSharing,
+          occupancy_type: fallbackOccupancy,
+          room_distribution: input.isSharing
+            ? {}
+            : { [fallbackOccupancy]: effectiveRooms },
+          children_room_split: null,
           with_flight: false,
         },
         signal: options?.signal,
@@ -2085,6 +2137,10 @@ export async function fetchLandPackages(
 
     const enrichedHotels: EnrichedHotelLeg[] = item.hotels.map((h) => {
       const meta = lookupHotelMeta(hotelsMap, h.name, h.city);
+      const rawRoad =
+        typeof h.road === "string" && h.road.trim() ? h.road.trim() : null;
+      const rawCode =
+        typeof h.code === "string" && h.code.trim() ? h.code.trim() : null;
       return {
         name: h.name,
         city: h.city,
@@ -2093,11 +2149,11 @@ export async function fetchLandPackages(
           h.distance_meters ?? meta?.distance_meters ?? null,
         ),
         walkingTimeMinutes: meta?.walking_time_minutes ?? null,
-        road: meta?.road || null,
+        road: rawRoad ?? (meta?.road || null),
         address: meta?.address || null,
         hotelType: meta?.hotel_type || null,
         shuttle: meta?.shuttle ?? null,
-        code: meta?.code?.trim() || null,
+        code: rawCode ?? (meta?.code?.trim() || null),
         googleMapsUrl: sanitizeHotelUrl(meta?.google_location_link),
         contactNumber: meta?.contact_number || null,
         orSimilar: detectOrSimilarHotelName(h.name),
@@ -2105,6 +2161,20 @@ export async function fetchLandPackages(
         ...(h.check_out ? { checkOutDate: normalizeIsoDate(h.check_out) || null } : {}),
       };
     });
+
+    const inclusionsRecord =
+      item.inclusions &&
+      typeof item.inclusions === "object" &&
+      !Array.isArray(item.inclusions)
+        ? item.inclusions
+        : null;
+    const hotelNightsSum = enrichedHotels.reduce((sum, h) => sum + h.nights, 0);
+    const resolvedNights =
+      hotelNightsSum > 0 ? hotelNightsSum : (item.num_days ?? totalNights);
+    const resolvedDays =
+      item.num_days && item.num_days >= resolvedNights + 1
+        ? item.num_days
+        : resolvedNights + 1;
 
     const sharingVal = extractTier("sharing");
     const quintVal = extractTier("quint");
@@ -2169,16 +2239,19 @@ export async function fetchLandPackages(
       baggageOutbound: null,
       baggageReturn: null,
       mealIncluded: null,
-      includesVisa: true,
-      includesTransport: !/\b(?:no\s*transport|none|without\s*transport)\b/i.test(
-        item.transport,
-      ),
+      includesVisa: inclusionsRecord?.visa === false ? false : true,
+      includesTransport:
+        inclusionsRecord?.transport === false
+          ? false
+          : !/\b(?:no\s*transport|none|without\s*transport)\b/i.test(
+              item.transport,
+            ),
       includesZiyarat: false,
       seatsAvailable: 99,
       seatsPlus: false,
       seatsEstimated: true,
-      packageDays: item.num_days ? item.num_days + 1 : totalNights + 1,
-      numNights: item.num_days ?? totalNights,
+      packageDays: resolvedDays,
+      numNights: resolvedNights,
       infantFarePending: infantNetPkr === null,
       hotels: enrichedHotels,
       rawPrices: {
@@ -2242,6 +2315,7 @@ const RawHotelStayItemSchema = z
     rate_per_night: z.number().nullable().optional(),
     price_per_night: z.number().nullable().optional(),
     total_pkr: z.number().nullable().optional(),
+    total: z.number().nullable().optional(),
     prices: z
       .record(
         z.string(),
@@ -2279,10 +2353,11 @@ function toStableHotelRef(
   return `saer-hotel:${hash12}`;
 }
 
-function parseHotelStayNightlyPkr(
+function parseHotelStayNightlyPkrExact(
   item: z.infer<typeof RawHotelStayItemSchema>,
   key: "sharing" | "quad" | "triple" | "double" | "room",
   defaultNights: number,
+  pricesAreStayTotals: boolean,
 ): number | null {
   const nights = item.nights ?? defaultNights;
   const directMap: Record<typeof key, number | null | undefined> = {
@@ -2298,40 +2373,48 @@ function parseHotelStayNightlyPkr(
   };
   const direct = directMap[key];
   if (typeof direct === "number" && Number.isFinite(direct) && direct > 0) {
-    return Math.round(direct);
+    return direct;
   }
   if (item.prices) {
     for (const [k, v] of Object.entries(item.prices)) {
       if (k.trim().toLowerCase() !== key) continue;
       if (typeof v === "number" && Number.isFinite(v) && v > 0) {
-        return Math.round(v);
+        return pricesAreStayTotals && nights > 0 ? v / nights : v;
       }
       if (v && typeof v === "object") {
         if (typeof v.nightly_pkr === "number" && v.nightly_pkr > 0) {
-          return Math.round(v.nightly_pkr);
+          return v.nightly_pkr;
         }
         if (typeof v.per_night === "number" && v.per_night > 0) {
-          return Math.round(v.per_night);
+          return v.per_night;
         }
         if (typeof v.sar === "number" && v.sar > 0) {
-          return Math.round(v.sar * SAER_EXPECTED_ROE_PKR_PER_SAR);
+          return v.sar * SAER_EXPECTED_ROE_PKR_PER_SAR;
         }
         const total = v.total_pkr ?? v.total;
         if (typeof total === "number" && total > 0 && nights > 0) {
-          return Math.round(total / nights);
+          return total / nights;
         }
       }
     }
   }
-  if (
-    key === "room" &&
-    typeof item.total_pkr === "number" &&
-    item.total_pkr > 0 &&
-    nights > 0
-  ) {
-    return Math.round(item.total_pkr / nights);
+  if (key === "room") {
+    const stayTotal = item.total_pkr ?? item.total;
+    if (
+      typeof stayTotal === "number" &&
+      Number.isFinite(stayTotal) &&
+      stayTotal > 0 &&
+      nights > 0
+    ) {
+      return stayTotal / nights;
+    }
   }
   return null;
+}
+
+function roundPositivePkr(exact: number | null): number | null {
+  if (exact === null || !Number.isFinite(exact) || exact <= 0) return null;
+  return Math.round(exact);
 }
 
 function pkrToSar(pkr: number | null, roe: number): number | null {
@@ -2361,29 +2444,26 @@ export async function fetchHotelStaysTariffs(options?: {
 
   const todayPkt = options?.todayPkt ?? getTodayPktIsoDate();
   const validFrom = addCalendarDaysIso(todayPkt, 21);
-  const validUntil = addCalendarDaysIso(validFrom, 14);
   const makkahNights = 7;
   const madinahNights = 7;
+  const makkahCheckOut = addCalendarDaysIso(validFrom, makkahNights);
+  const validUntil = addCalendarDaysIso(makkahCheckOut, madinahNights);
 
   const raw = await saerApiJson<Record<string, unknown>>(
     "/api/public-packages/hotel-stays",
     {
       method: "POST",
       body: {
-        departure_date: validFrom,
-        return_date: validUntil,
-        makkah_nights: makkahNights,
-        madinah_nights: madinahNights,
-        custom_nights: { makkah: makkahNights, madinah: madinahNights },
+        stays: [
+          { city: "makkah", check_in: validFrom, check_out: makkahCheckOut },
+          { city: "madinah", check_in: makkahCheckOut, check_out: validUntil },
+        ],
         adults: 2,
         children: 0,
         children_without_bed: 0,
         infants: 0,
-        rooms: 1,
         is_sharing: false,
-        occupancy_type: "Double",
-        room_distribution: { double: 1 },
-        with_flight: false,
+        room_distribution: { Double: 1 },
       },
       signal: options?.signal,
     },
@@ -2398,26 +2478,70 @@ export async function fetchHotelStaysTariffs(options?: {
         ? raw.roe_pkr_per_sar
         : SAER_EXPECTED_ROE_PKR_PER_SAR;
 
-  const combinedRaw: Array<{ item: unknown; defaultCity?: "makkah" | "madinah" }> =
-    [];
+  const combinedRaw: Array<{
+    item: unknown;
+    defaultCity?: "makkah" | "madinah";
+    stayNights?: number;
+    pricesAreStayTotals: boolean;
+  }> = [];
+
+  if (Array.isArray(raw.stays)) {
+    for (const rawStay of raw.stays) {
+      if (!rawStay || typeof rawStay !== "object" || Array.isArray(rawStay)) {
+        continue;
+      }
+      const stayObj = rawStay as Record<string, unknown>;
+      const rawStayCity = typeof stayObj.city === "string" ? stayObj.city : "";
+      const stayCity: "makkah" | "madinah" | undefined =
+        /makkah|mecca|makka/i.test(rawStayCity)
+          ? "makkah"
+          : /madinah|madina|medina/i.test(rawStayCity)
+            ? "madinah"
+            : undefined;
+      const stayNights =
+        typeof stayObj.nights === "number" &&
+        Number.isFinite(stayObj.nights) &&
+        stayObj.nights > 0
+          ? stayObj.nights
+          : undefined;
+      if (Array.isArray(stayObj.options)) {
+        for (const opt of stayObj.options) {
+          combinedRaw.push({
+            item: opt,
+            defaultCity: stayCity,
+            stayNights,
+            pricesAreStayTotals: true,
+          });
+        }
+      }
+    }
+  }
   if (Array.isArray(raw.makkah_hotels)) {
     for (const h of raw.makkah_hotels) {
-      combinedRaw.push({ item: h, defaultCity: "makkah" });
+      combinedRaw.push({
+        item: h,
+        defaultCity: "makkah",
+        pricesAreStayTotals: false,
+      });
     }
   }
   if (Array.isArray(raw.madinah_hotels)) {
     for (const h of raw.madinah_hotels) {
-      combinedRaw.push({ item: h, defaultCity: "madinah" });
+      combinedRaw.push({
+        item: h,
+        defaultCity: "madinah",
+        pricesAreStayTotals: false,
+      });
     }
   }
   if (Array.isArray(raw.hotels)) {
     for (const h of raw.hotels) {
-      combinedRaw.push({ item: h });
+      combinedRaw.push({ item: h, pricesAreStayTotals: false });
     }
   }
   if (Array.isArray(raw.results)) {
     for (const h of raw.results) {
-      combinedRaw.push({ item: h });
+      combinedRaw.push({ item: h, pricesAreStayTotals: false });
     }
   }
 
@@ -2427,7 +2551,7 @@ export async function fetchHotelStaysTariffs(options?: {
   let totalSarSamples = 0;
   let integerSarMatches = 0;
 
-  for (const { item, defaultCity } of combinedRaw) {
+  for (const { item, defaultCity, stayNights, pricesAreStayTotals } of combinedRaw) {
     const parsed = RawHotelStayItemSchema.safeParse(item);
     if (!parsed.success) continue;
     const h = parsed.data;
@@ -2450,24 +2574,52 @@ export async function fetchHotelStaysTariffs(options?: {
     if (seenRefs.has(vendorHotelRef)) continue;
     seenRefs.add(vendorHotelRef);
 
-    const nights = city === "makkah" ? makkahNights : madinahNights;
-    const sharingPkr = parseHotelStayNightlyPkr(h, "sharing", nights);
-    const quadPkr = parseHotelStayNightlyPkr(h, "quad", nights);
-    const triplePkr = parseHotelStayNightlyPkr(h, "triple", nights);
-    const doublePkr = parseHotelStayNightlyPkr(h, "double", nights);
-    const roomPkr =
-      parseHotelStayNightlyPkr(h, "room", nights) ??
-      (doublePkr !== null ? doublePkr * 2 : null);
+    const nights =
+      stayNights ?? (city === "makkah" ? makkahNights : madinahNights);
+    const sharingExactPkr = parseHotelStayNightlyPkrExact(
+      h,
+      "sharing",
+      nights,
+      pricesAreStayTotals,
+    );
+    const quadExactPkr = parseHotelStayNightlyPkrExact(
+      h,
+      "quad",
+      nights,
+      pricesAreStayTotals,
+    );
+    const tripleExactPkr = parseHotelStayNightlyPkrExact(
+      h,
+      "triple",
+      nights,
+      pricesAreStayTotals,
+    );
+    const doubleExactPkr = parseHotelStayNightlyPkrExact(
+      h,
+      "double",
+      nights,
+      pricesAreStayTotals,
+    );
+    const roomExactPkr =
+      parseHotelStayNightlyPkrExact(h, "room", nights, pricesAreStayTotals) ??
+      (doubleExactPkr !== null ? doubleExactPkr * 2 : null);
+
+    const sharingPkr = roundPositivePkr(sharingExactPkr);
+    const roomPkr = roundPositivePkr(roomExactPkr);
 
     const nightlyRatesSar = {
-      sharing: pkrToSar(sharingPkr, rawRoe),
-      quad: pkrToSar(quadPkr, rawRoe),
-      triple: pkrToSar(triplePkr, rawRoe),
-      double: pkrToSar(doublePkr, rawRoe),
-      room: pkrToSar(roomPkr, rawRoe),
+      sharing: pkrToSar(sharingExactPkr, rawRoe),
+      quad: pkrToSar(quadExactPkr, rawRoe),
+      triple: pkrToSar(tripleExactPkr, rawRoe),
+      double: pkrToSar(doubleExactPkr, rawRoe),
+      room: pkrToSar(roomExactPkr, rawRoe),
     };
 
-    for (const sar of Object.values(nightlyRatesSar)) {
+    const roeSampleValues =
+      pricesAreStayTotals && nightlyRatesSar.room !== null
+        ? [nightlyRatesSar.room]
+        : Object.values(nightlyRatesSar);
+    for (const sar of roeSampleValues) {
       if (sar !== null) {
         totalSarSamples++;
         if (Math.abs(sar - Math.round(sar)) <= 0.05) {
@@ -2479,7 +2631,7 @@ export async function fetchHotelStaysTariffs(options?: {
     const starNum =
       typeof h.stars === "number" && Number.isFinite(h.stars)
         ? Math.min(7, Math.max(0, h.stars))
-        : null;
+        : parseHotelStars(h.hotel_type ?? meta?.hotel_type);
 
     entries.push({
       vendorHotelRef,
