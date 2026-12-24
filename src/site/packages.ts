@@ -19,6 +19,7 @@ import {
   normalizeFlightNumber,
   normalizeIsoDate,
   parseHotelStars,
+  resolveSaerPortalUpstreamSource,
   sanitizeHotelUrl,
 } from "../domain/aliases.js";
 import { isSaerRawAlreadyNet, type RoomType } from "../domain/pricing.js";
@@ -896,7 +897,10 @@ export function buildCandidatesFromBoardWithQuarantine(
       : false;
 
     const portalHash = extractSaerPortalHash(fl.flight_id);
-    const upstreamSource = portalHash ?? "saer-all-flights";
+    const upstreamSource = resolveSaerPortalUpstreamSource(
+      portalHash,
+      "saer-all-flights",
+    );
     const upstreamTicketId = extractSaerUpstreamTicketId(fl.flight_id);
     const upstreamRefs: Record<string, string> = {
       raw_id: fl.flight_id,

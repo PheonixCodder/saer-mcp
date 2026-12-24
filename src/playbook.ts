@@ -8,7 +8,7 @@ export const SAER_PLAYBOOK = `# saer-mcp v2.1 Operational Playbook (Al Ramlah Tr
 ## 2. Quota-Safe Split Export Scopes (\`saer_export_alramlah\` v2.1)
 - **\`scope: "summary"\`**: Summary flight-board + single-call Group Tickets (\`GET /api/flights/agency?limit=1000&landing=0\`, zero \`offset=\` loop) + calculator hotel catalog + 12h \`16,000 PKR\` discount canary + zero-cost ticket-to-board join for CWB/meal/\`upstreamRefs\`.
 - **\`scope: "deep_flights"\`**: Bounded \`?flight=\` expansion capped at \`<= 10\` uncached flights per RPC (\`deferredFlightIds[]\` for overflow), pre-queue physical flight deduplication, \`todayPkt + 2d\` lead-time cutoff, \`fixid=3797\` pre-queue quarantine, and isolated single-flight \`404\` \`churnedExternalIds[]\`.
-- **\`scope: "tickets"\`**: Standalone Group Tickets with \`legs[]\`-derived stops (fixing SAER's false \`"1-Stop"\` on direct round-trips) and canonical \`portal_<24hex>\` provenance (\`portal_6a47f347cb7e30814815e0c6\` UpSky, \`portal_6a47f3cfcb7e30814815e0c8\` SkyPass).
+- **\`scope: "tickets"\`**: Standalone Group Tickets with \`legs[]\`-derived stops (fixing SAER's false \`"1-Stop"\` on direct round-trips) and canonical \`portal_<24hex>\` provenance (\`portal_6a47f347cb7e30814815e0c6\` UpSky, \`portal_6a47f3cfcb7e30814815e0c8\` SkyPass, \`portal_6a64a79de34569f29b78f454\` -> \`travelnetwork\`).
 - **\`scope: "land_only"\`**: Grouped Land-Only Umrah packages (\`hotelOptions[]\`, never 207 flat cards) with exact \`69,025 PKR\` CWB & \`42,230 PKR\` Infant pricing.
 - **\`scope: "hotel_stays"\`**: 12h contracted Makkah/Madinah hotel SAR tariffs (\`÷ 75.50 PKR/SAR\`), ROE drift canary, and deterministic \`hotelTariffHash\`.
 

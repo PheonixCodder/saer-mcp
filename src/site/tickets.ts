@@ -14,6 +14,7 @@ import {
   normalizeFlightNumber,
   normalizeIsoDate,
   parseDirectionalBaggage,
+  resolveSaerPortalUpstreamSource,
 } from "../domain/aliases.js";
 import {
   computeInfantRetailPricePkr,
@@ -621,7 +622,10 @@ export function filterAndRankGroupTickets(
 
     const ticketId = String(r.id ?? r._id ?? `gt-${i}`);
     const portalHash = extractSaerPortalHash(ticketId);
-    const upstreamSource = portalHash ?? "saer-agency";
+    const upstreamSource = resolveSaerPortalUpstreamSource(
+      portalHash,
+      "saer-agency",
+    );
     const upstreamRefs = buildUpstreamRefs(r, ticketId, portalHash);
 
     const depTrip = r.departure_trip ?? null;

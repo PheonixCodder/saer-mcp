@@ -16,6 +16,7 @@ import {
   normalizeFlightNumber,
   normalizeIsoDate,
   parseHotelStars,
+  resolveSaerPortalUpstreamSource,
   sanitizeHotelUrl,
 } from "../domain/aliases.js";
 import { isSaerRawAlreadyNet } from "../domain/pricing.js";
@@ -730,7 +731,16 @@ export const AlRamlahVendorSyncPayloadV2_1Schema = z.object({
     "al-ramlah-vendor-sync/v2",
     "al-ramlah-vendor-sync/v2.1",
   ]),
-  vendor: z.enum(["upsky", "saer", "tfctours", "jinnah", "rahimia"]),
+  vendor: z.enum([
+    "upsky",
+    "rahimia",
+    "skypass",
+    "kpttravels",
+    "jinnah",
+    "saer",
+    "tfctours",
+    "travelnetwork",
+  ]),
   exportedAtIso: z.string().trim().min(1),
   authHealth: AlRamlahVendorSyncAuthHealthV2_1Schema.optional(),
   pricingModel: AlRamlahVendorSyncPricingModelV2_1Schema.optional(),
@@ -1290,7 +1300,12 @@ export function buildAlRamlahVendorSyncV2_1(
     const portalHash = isLandOnly ? null : extractSaerPortalHash(pkg.flightId);
     const upstreamSource = isLandOnly
       ? "saer-without-flight"
-      : (pkg.upstreamSource ?? portalHash ?? "saer-all-flights");
+      : pkg.upstreamSource
+        ? resolveSaerPortalUpstreamSource(
+            extractSaerPortalHash(pkg.upstreamSource),
+            pkg.upstreamSource,
+          )
+        : resolveSaerPortalUpstreamSource(portalHash, "saer-all-flights");
 
     if (
       input.deduplicatePhysicalFlights === true &&
@@ -1757,8 +1772,12 @@ export function buildAlRamlahVendorSyncV2_1(
       .slice(0, 64);
 
     const portalHash = extractSaerPortalHash(ticket.ticketId);
-    const upstreamSource =
-      ticket.upstreamSource || portalHash || "saer-agency";
+    const upstreamSource = ticket.upstreamSource
+      ? resolveSaerPortalUpstreamSource(
+          extractSaerPortalHash(ticket.upstreamSource),
+          ticket.upstreamSource,
+        )
+      : resolveSaerPortalUpstreamSource(portalHash, "saer-agency");
     const upstreamRefs = ticket.upstreamRefs ?? {
       raw_id: ticket.ticketId,
       ...(portalHash ? { portal_hash: portalHash } : {}),

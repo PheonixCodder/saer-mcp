@@ -231,6 +231,33 @@ export function extractSaerPortalHash(
 }
 
 /**
+ * Maps proven SAER upstream portal hashes to canonical direct-vendor aliases
+ * on `upstreamSource` (`Spec 0074`, `E-111`), while keeping raw `portal_<24hex>`
+ * hashes for UpSky (`portal_6a47f347cb7e30814815e0c6`) and SkyPass
+ * (`portal_6a47f3cfcb7e30814815e0c8`) for `Spec 0070` parity (`upstreamRefs.portal_hash`
+ * always preserves the raw portal hash for every portal).
+ */
+export const SAER_PORTAL_UPSTREAM_SOURCE_ALIASES: Readonly<
+  Record<string, string>
+> = Object.freeze({
+  portal_6a64a79de34569f29b78f454: "travelnetwork",
+});
+
+/**
+ * Resolves a SAER `portal_<24hex>` hash into its canonical `upstreamSource` tag
+ * (e.g. `portal_6a64a79de34569f29b78f454` -> `"travelnetwork"`), or falls back
+ * to the normalized portal hash / default source label.
+ */
+export function resolveSaerPortalUpstreamSource(
+  portalHash: string | null | undefined,
+  fallback: string,
+): string {
+  if (!portalHash) return fallback;
+  const normalized = portalHash.trim().toLowerCase();
+  return SAER_PORTAL_UPSTREAM_SOURCE_ALIASES[normalized] ?? normalized;
+}
+
+/**
  * Extracts the upstream portal's local ticket/flight ID suffix after `portal_<24hex>_`.
  */
 export function extractSaerUpstreamTicketId(
